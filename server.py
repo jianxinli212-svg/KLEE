@@ -1,0 +1,263 @@
+# -*- coding: utf-8 -*-
+"""KLEE HTTP server: JSON API + static web UI."""
+import json
+import mimetypes
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import engine
+import winutil
+import winframe
+
+# PyInstaller onefile: bundled data lives in sys._MEIPASS
+BASE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+WEB_DIR = os.path.abspath(os.path.join(BASE_DIR, "web"))
+MGR = None
+EDGE_CANDIDATES = [
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+]
+
+
+def open_window(url: str):
+    """Launch a frameless Edge app window pointing at the local UI."""
+    edge = None
+    for p in EDGE_CANDIDATES:
+        if os.path.exists(p):
+            edge = p
+            break
+    if not edge:
+        return False
+    profile = os.path.join(engine.DATA_DIR, "edge_profile")
+    os.makedirs(profile, exist_ok=True)
+    try:
+        subprocess.Popen(
+            [edge, "--app=" + url, "--window-size=1480,940", "--user-data-dir=" + profile,
+             "--no-first-run", "--disable-features=Translate,msEdgeSplitScreen",
+             "--disable-background-mode"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except Exception:
+        return False
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, body: bytes, ctype="application/json; charset=utf-8"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except Exception:
+            pass
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+
+    def _read_body(self):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(n) if n else b"{}"
+            return json.loads(raw.decode("utf-8", "replace") or "{}")
+        except Exception:
+            return {}
+
+    def do_GET(self):
+        MGR.last_seen = time.time()
+        path = self.path.split("?")[0]
+        if path == "/api/state":
+            return self._json(MGR.snapshot())
+        if path == "/api/settings":
+            return self._json({"settings": MGR.settings})
+        if path == "/api/ping":
+            return self._json({"ok": True, "app": "KLEE"})
+        if path == "/api/history":
+            return self._json({"items": MGR.history_list()})
+        if path == "/":
+            path = "/index.html"
+        fp = os.path.abspath(os.path.join(WEB_DIR, path.lstrip("/").replace("\\", "/")))
+        if not (fp == WEB_DIR or fp.startswith(WEB_DIR + os.sep)) or not os.path.isfile(fp):
+            return self._json({"error": "not found"}, 404)
+        ctype = mimetypes.guess_type(fp)[0] or "application/octet-stream"
+        if fp.lower().endswith(".webp"):
+            ctype = "image/webp"   # old mimetypes tables in frozen builds miss it
+        if ctype.startswith("text/") or ctype in ("application/javascript",):
+            ctype += "; charset=utf-8"
+        try:
+            with open(fp, "rb") as f:
+                return self._send(200, f.read(), ctype)
+        except Exception:
+            return self._json({"error": "read error"}, 500)
+
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        prev_seen = MGR.last_seen
+        if path != "/api/quick":
+            MGR.last_seen = time.time()
+        body = self._read_body()
+        try:
+            if path == "/api/parse":
+                res = MGR.parse_share(body.get("text") or "")
+                return self._json(res)
+            if path == "/api/tasks":
+                ids = MGR.create_tasks(body.get("pwd_id") or "", body.get("passcode") or "",
+                                       body.get("items") or [], body.get("dest_dir") or "")
+                return self._json({"created": ids})
+            if path == "/api/settings":
+                return self._json({"settings": MGR.update_settings(body)})
+            if path == "/api/pick-folder":
+                p = winutil.pick_folder("选择下载目录", body.get("initial") or MGR.settings["dest_dir"])
+                return self._json({"path": p})
+            if path == "/api/quick":
+                text = (body.get("text") or "").strip()
+                if not text:
+                    return self._json({"ok": False, "error": "empty"}, 400)
+                MGR.quick_add(text)
+                # no UI polling recently -> the window was closed; open a fresh one
+                if time.time() - prev_seen > 4:
+                    port = self.server.server_address[1]
+                    open_window("http://127.0.0.1:%d/?quick=1" % port)
+                return self._json({"ok": True})
+            if path == "/api/quit":
+                winframe.win_close()
+                threading.Thread(target=lambda: (time.sleep(0.5), os._exit(0)), daemon=True).start()
+                return self._json({"ok": True})
+            if path == "/api/tasks/clear-done":
+                removed = MGR.clear_done()
+                return self._json({"ok": True, "removed": removed})
+            if path == "/api/cancel-power":
+                MGR.cancel_power()
+                return self._json({"ok": True})
+            if path == "/api/history/clear":
+                MGR.history_clear()
+                return self._json({"ok": True})
+            if path == "/api/history/reveal":
+                ok, err = MGR.history_reveal(body.get("id") or "")
+                return self._json({"ok": ok, "error": err}, 200 if ok else 400)
+            if path == "/api/history/redownload":
+                res = MGR.history_redownload(body.get("id") or "")
+                return self._json({"ok": bool(res.get("created")), **res})
+            if path == "/api/test-sound":
+                return self._json({"ok": engine._play_done_sound()})
+            if path == "/api/test-notify":
+                ok = False
+                try:
+                    engine._play_done_sound()
+                    ok = bool(MGR.on_notify("测试文件_可莉登场预览.zip"))
+                except Exception:
+                    ok = False
+                return self._json({"ok": ok})
+            if path == "/api/win/drag":
+                return self._json({"ok": winframe.win_drag()})
+            if path == "/api/win/min":
+                return self._json({"ok": winframe.win_minimize()})
+            if path == "/api/win/max":
+                return self._json({"ok": winframe.win_toggle_max()})
+            if path == "/api/win/hide":
+                return self._json({"ok": winframe.win_hide()})
+            if path == "/api/win/show":
+                ok = winframe.win_show()
+                if not ok:
+                    port = self.server.server_address[1]
+                    ok = open_window("http://127.0.0.1:%d/" % port)
+                return self._json({"ok": ok})
+            if path == "/api/install-extension":
+                src = os.path.join(BASE_DIR, "extension")
+                dst = os.path.join(engine.DATA_DIR, "extension")
+                ok = False
+                try:
+                    if os.path.isdir(src):
+                        os.makedirs(dst, exist_ok=True)
+                        for fn in os.listdir(src):
+                            s = os.path.join(src, fn)
+                            if os.path.isfile(s):
+                                shutil.copy2(s, os.path.join(dst, fn))
+                        ok = True
+                except Exception:
+                    ok = False
+                opened = False
+                edge = None
+                for p in EDGE_CANDIDATES:
+                    if os.path.exists(p):
+                        edge = p
+                        break
+                if edge:
+                    try:
+                        # --new-window otherwise Edge may just focus an existing tab
+                        subprocess.Popen([edge, "--new-window", "edge://extensions/",
+                                          "--no-first-run"],
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        opened = True
+                    except Exception:
+                        pass
+                # also open the released extension folder so the user can pick it directly
+                dir_opened = False
+                try:
+                    os.startfile(dst)
+                    dir_opened = True
+                except Exception:
+                    pass
+                return self._json({"ok": ok, "path": dst,
+                                   "opened": opened, "dir_opened": dir_opened})
+            if path.startswith("/api/tasks/"):
+                parts = path.split("/")
+                if len(parts) == 5:
+                    ok, err = MGR.task_action(parts[3], parts[4])
+                    return self._json({"ok": ok, "error": err}, 200 if ok else 400)
+            return self._json({"error": "not found"}, 404)
+        except engine.QuarkError as e:
+            return self._json({"error": str(e)}, 400)
+        except Exception as e:
+            return self._json({"error": "server error: %s" % e}, 500)
+
+
+def make_server(port: int):
+    global MGR
+    MGR = engine.Manager()
+    MGR.on_quick = lambda: open_window("http://127.0.0.1:%d/?quick=1" % port)
+    def _notify_done(name):
+        """Completion prompt: Klee card popup at the desktop's bottom-right;
+        fall back to the tray balloon toast if the popup isn't available."""
+        if winframe.done_popup(name):
+            return True
+        return winframe.tray_notify("KLEE · 下载完成",
+                                    "锵锵——%s 下载完成！点击打开所在文件夹" % (name or ""))
+    MGR.on_notify = _notify_done
+
+    def _reveal_last():
+        """Balloon click -> select the finished file in Explorer (and show the window)."""
+        p = getattr(MGR, "last_notify_path", "")
+        if p and os.path.exists(p):
+            try:
+                subprocess.Popen(["explorer", "/select,", os.path.normpath(p)])
+            except Exception:
+                pass
+        winframe.win_show()
+
+    ThreadingHTTPServer.daemon_threads = True
+    ThreadingHTTPServer.allow_reuse_address = True
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    icon = os.path.join(BASE_DIR, "icon.ico")
+    if not os.path.isfile(icon):
+        icon = os.path.join(WEB_DIR, "icon.png")
+    winframe.start(icon,
+                   on_open=lambda: winframe.win_show() or open_window("http://127.0.0.1:%d/" % port),
+                   on_exit=lambda: (winframe.win_close(),
+                                    threading.Thread(target=lambda: (time.sleep(0.5), os._exit(0)),
+                                                     daemon=True).start()),
+                   on_notify_click=_reveal_last,
+                   balloon_icon=os.path.join(BASE_DIR, "assets", "klee_done.ico"),
+                   popup_image=os.path.join(BASE_DIR, "assets", "klee_done.png"))
+    return httpd

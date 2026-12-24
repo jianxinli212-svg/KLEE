@@ -1,1 +1,7 @@
-# placeholder
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+.tmp*
+KLEE.exe.orig

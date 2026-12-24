@@ -1,0 +1,95 @@
+/* KLEE link sniffer — Klee warm theme (cream / clover coral / cocoa)
+   Every element uses `all: initial` so host page CSS never leaks in. */
+#klee-sniff-card {
+  all: initial;
+  /* Klee palette, mirrors web/style.css :root */
+  --bg: oklch(97.6% 0.011 78);
+  --bg-raise: oklch(99.4% 0.005 82);
+  --bg-inset: oklch(95.2% 0.017 72);
+  --line: oklch(89.5% 0.024 66);
+  --text: oklch(32% 0.045 45);
+  --text-2: oklch(47% 0.038 48);
+  --text-3: oklch(62% 0.032 56);
+  --accent: oklch(63% 0.19 35);
+  --accent-2: oklch(69% 0.175 42);
+  --accent-ink: oklch(99.5% 0.004 82);
+  --ok: oklch(60% 0.14 145);
+  --err: oklch(57% 0.20 25);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 2147483647;
+  box-sizing: border-box;
+  width: 320px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 13px 14px;
+  box-shadow: 0 14px 36px rgba(74, 46, 28, .20), 0 2px 8px rgba(74, 46, 28, .10);
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: left;
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition: opacity .2s var(--ease), transform .2s var(--ease);
+  -webkit-font-smoothing: antialiased;
+}
+#klee-sniff-card.show { opacity: 1; transform: none; pointer-events: auto; }
+
+#klee-sniff-card .klee-sniff-head {
+  all: initial;
+  display: flex; align-items: center; gap: 8px;
+}
+#klee-sniff-card .klee-sniff-ico {
+  all: initial;
+  width: 22px; height: 22px; border-radius: 6px; flex: none; display: block;
+}
+#klee-sniff-card .klee-sniff-title {
+  all: initial;
+  flex: 1; font-weight: 600; font-size: 12.5px; color: var(--text);
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#klee-sniff-card .klee-sniff-close {
+  all: initial;
+  background: none; border: none; color: var(--text-3); font-size: 18px; line-height: 1;
+  cursor: pointer; padding: 0 2px; font-family: inherit;
+}
+#klee-sniff-card .klee-sniff-close:hover { color: var(--text); }
+
+#klee-sniff-card .klee-sniff-url {
+  all: initial;
+  display: block;
+  margin-top: 9px; padding: 6px 9px; border-radius: 7px;
+  background: var(--bg-inset); border: 1px solid var(--line);
+  font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px; color: var(--text-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#klee-sniff-card .klee-sniff-row {
+  all: initial;
+  margin-top: 11px; display: flex; align-items: center; gap: 10px;
+}
+#klee-sniff-card .klee-sniff-btn {
+  all: initial;
+  height: 32px; padding: 0 15px; border: none; border-radius: 8px; flex: none;
+  background: var(--accent); color: var(--accent-ink);
+  font-weight: 600; font-size: 12.5px; letter-spacing: .02em; cursor: pointer;
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  box-shadow: 0 2px 8px color-mix(in oklch, var(--accent) 26%, transparent);
+  transition: background .15s var(--ease), opacity .15s;
+}
+#klee-sniff-card .klee-sniff-btn:hover { background: var(--accent-2); }
+#klee-sniff-card .klee-sniff-btn:disabled { opacity: .45; cursor: default; box-shadow: none; }
+
+#klee-sniff-card .klee-sniff-msg {
+  all: initial;
+  font-size: 11px; color: var(--text-3);
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+}
+#klee-sniff-card .klee-sniff-msg.ok { color: var(--ok); }
+#klee-sniff-card .klee-sniff-msg.err { color: var(--err); }
