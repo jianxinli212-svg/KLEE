@@ -3,6 +3,7 @@
 import json
 import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import engine
+import remote
 import updater
 import winutil
 import winframe
@@ -76,9 +78,91 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return {}
 
+    def _stream_info(self, path):
+        """Resolve /stream/<taskid> into (task, completed byte runs)."""
+        if not path.startswith("/stream/"):
+            return None
+        tid = path[len("/stream/"):].split("/")[0]
+        t = MGR.tasks.get(tid) if MGR else None
+        if not t or not os.path.isfile(t.path):
+            return None
+        if t.status == "done":
+            return t, [(0, t.size - 1)] if t.size > 0 else []
+        with t.lock:
+            done = sorted(t.done)
+        runs = []
+        for idx in done:
+            s = idx * t.chunk
+            e = min(t.size, s + t.chunk) - 1
+            if s > e:
+                continue
+            if runs and s <= runs[-1][1] + 1:
+                runs[-1] = (runs[-1][0], max(runs[-1][1], e))
+            else:
+                runs.append((s, e))
+        return t, runs
+
+    def _serve_stream(self, head_only=False):
+        path = self.path.split("?")[0]
+        info = self._stream_info(path)
+        if not info:
+            return self._json({"error": "stream not found"}, 404)
+        t, runs = info
+        if not runs:
+            return self._json({"error": "还没有已下载完成的片段"}, 503)
+        rng = self.headers.get("Range") or ""
+        try:
+            m = re.search(r"bytes=(\d+)-(\d*)", rng)
+            a = int(m.group(1)) if m else 0
+            b = int(m.group(2)) if (m and m.group(2)) else t.size - 1
+        except Exception:
+            a, b = 0, t.size - 1
+        b = min(b, t.size - 1)
+        # pick the completed run covering `a`, or the next one after it
+        chosen = None
+        for s, e in runs:
+            if s <= a <= e:
+                chosen = (a, min(b, e))
+                break
+            if s > a and chosen is None:
+                chosen = (s, min(b, e))
+        if chosen is None:
+            return self._json({"error": "请求区间尚未下载完成"}, 503)
+        s, e = chosen
+        ctype = mimetypes.guess_type(t.path)[0] or "application/octet-stream"
+        self.send_response(206)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(e - s + 1))
+        self.send_header("Content-Range", "bytes %d-%d/%d" % (s, e, t.size))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if head_only:
+            return
+        try:
+            with open(t.path, "rb") as f:
+                f.seek(s)
+                left = e - s + 1
+                while left > 0:
+                    chunk = f.read(min(262144, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except Exception:
+            pass
+
+    def do_HEAD(self):
+        if self.path.split("?")[0].startswith("/stream/"):
+            return self._serve_stream(head_only=True)
+        self.send_response(405)
+        self.end_headers()
+
     def do_GET(self):
         MGR.last_seen = time.time()
         path = self.path.split("?")[0]
+        if path.startswith("/stream/"):
+            return self._serve_stream()
         if path == "/api/state":
             s = MGR.snapshot()
             ms = getattr(MGR, "last_milestone", None)
@@ -89,6 +173,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"json": MGR.export_settings()})
         if path == "/api/history/export":
             return self._json({"json": json.dumps(MGR.history_list(), ensure_ascii=False, indent=1)})
+        if path == "/api/queue/export":
+            return self._json({"json": MGR.queue_export()})
+        if path == "/api/subs":
+            return self._json({"items": MGR.sub_list()})
+        if path == "/api/remote/status":
+            return self._json(remote.status())
         if path == "/api/settings":
             return self._json({"settings": MGR.settings})
         if path == "/api/ping":
@@ -127,15 +217,51 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(res)
             if path == "/api/tasks":
                 ids = MGR.create_tasks(body.get("pwd_id") or "", body.get("passcode") or "",
-                                       body.get("items") or [], body.get("dest_dir") or "")
+                                       body.get("items") or [], body.get("dest_dir") or "",
+                                       pan=body.get("pan") or "quark")
                 return self._json({"created": ids})
+            if path == "/api/queue/import":
+                n = MGR.queue_import(body.get("json") or "")
+                return self._json({"ok": True, "imported": n})
+            if path == "/api/subs/add":
+                entry = MGR.sub_add(body.get("text") or "", body.get("dest_dir") or "")
+                return self._json({"ok": True, "item": entry})
+            if path == "/api/subs/remove":
+                return self._json({"ok": MGR.sub_remove(body.get("id") or "")})
+            if path == "/api/subs/scan":
+                return self._json({"ok": True, **MGR.sub_scan(force=bool(body.get("force")))})
+            if path == "/api/play":
+                tid = body.get("task_id") or ""
+                t = MGR.tasks.get(tid)
+                if not t:
+                    return self._json({"error": "任务不存在"}, 404)
+                url = "http://127.0.0.1:%d/stream/%s" % (self.server.server_address[1], tid)
+                player = ""
+                for p in (r"C:\Program Files\VideoLAN\VLC\vlc.exe",
+                          r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe"):
+                    if os.path.isfile(p):
+                        player = p
+                        break
+                if not player:
+                    player = shutil.which("vlc") or ""
+                launched = False
+                if player:
+                    try:
+                        subprocess.Popen([player, url], stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL)
+                        launched = True
+                    except Exception:
+                        pass
+                return self._json({"ok": True, "url": url, "launched": launched,
+                                   "name": t.name})
             if path == "/api/settings":
                 return self._json({"settings": MGR.update_settings(body)})
             if path == "/api/settings/import":
                 return self._json({"settings": MGR.import_settings(body.get("json") or "")})
             if path == "/api/self-test":
                 return self._json({"items": MGR.self_test(body.get("pwd_id") or "",
-                                                         body.get("passcode") or "")})
+                                                         body.get("passcode") or "",
+                                                         body.get("pan") or "quark")})
             if path == "/api/export-links":
                 t = MGR.tasks.get(body.get("task_id") or "")
                 if not t:
@@ -306,6 +432,8 @@ def make_server(port: int):
 
     MGR.on_milestone = _on_milestone
     MGR.last_milestone = None
+    MGR.on_remote_toggle = lambda en: (remote.start(MGR.settings.get("remote_token") or "")
+                                       if en else remote.stop())
 
     def _reveal_last():
         """Balloon click -> select the finished file in Explorer (and show the window)."""
@@ -344,4 +472,6 @@ def make_server(port: int):
                    on_mini=lambda: open_window("http://127.0.0.1:%d/mini" % port, (360, 210)),
                    balloon_icon=os.path.join(BASE_DIR, "assets", "klee_done.ico"),
                    popup_image=os.path.join(BASE_DIR, "assets", "klee_done.png"))
+    if MGR.settings.get("remote_enabled") and MGR.settings.get("remote_token"):
+        remote.start(MGR.settings["remote_token"])
     return httpd

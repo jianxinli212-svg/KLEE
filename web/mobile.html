@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>KLEE 手机控制台</title>
+<style>
+:root { --bg: oklch(97.6% 0.011 78); --card: oklch(99.4% 0.005 82); --line: oklch(89.5% 0.024 66);
+  --text: oklch(32% 0.045 45); --text-3: oklch(62% 0.032 56); --accent: oklch(63% 0.19 35);
+  --accent-ink: oklch(99.5% 0.004 82); }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font: 14px "Segoe UI", "Microsoft YaHei UI", sans-serif; padding: 14px; }
+.head { display: flex; align-items: center; gap: 9px; margin-bottom: 14px; }
+.head img { width: 30px; height: 30px; border-radius: 8px; }
+.head b { font-size: 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 13px; margin-bottom: 12px; }
+.speed { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.meta { color: var(--text-3); font-size: 12px; margin-top: 3px; }
+input { width: 100%; height: 40px; border: 1px solid var(--line); border-radius: 8px; padding: 0 10px;
+  background: var(--bg); color: var(--text); font-size: 13px; outline: none; }
+button { height: 40px; border: 1px solid var(--line); border-radius: 8px; background: var(--card);
+  color: var(--text); font-size: 13px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.row { display: flex; gap: 8px; margin-top: 9px; }
+.row button { flex: 1; }
+.task { padding: 9px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
+.task:first-child { border-top: none; }
+.task .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.task .sub { color: var(--text-3); font-size: 11px; margin-top: 2px; }
+.bar { height: 4px; border-radius: 999px; background: var(--bg); overflow: hidden; margin-top: 5px; }
+.bar i { display: block; height: 100%; background: var(--accent); }
+.toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--text);
+  color: var(--card); padding: 9px 16px; border-radius: 8px; font-size: 12.5px; opacity: 0; pointer-events: none;
+  transition: opacity .2s; }
+.toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="head"><img src="/icon.png?v=15" alt=""><b>KLEE 手机控制台</b></div>
+<div class="card">
+  <div class="speed" id="speed">0.00 MB/s</div>
+  <div class="meta" id="meta">活动 0 · 已下 0 B</div>
+  <div class="row"><button id="pauseAll" type="button">暂停全部</button><button id="resumeAll" type="button">继续全部</button></div>
+</div>
+<div class="card">
+  <input id="link" type="text" placeholder="粘贴夸克 / UC 分享链接，发送到电脑…">
+  <div class="row"><button class="primary" id="send" type="button">发送到 KLEE</button></div>
+</div>
+<div class="card"><b style="font-size:13px">当前任务</b><div id="tasks"></div></div>
+<div class="toast" id="toast"></div>
+<script>
+const TOKEN = new URLSearchParams(location.search).get('token') || '';
+const $ = (id) => document.getElementById(id);
+let tt = null;
+function toast(s) { $('toast').textContent = s; $('toast').classList.add('show'); clearTimeout(tt); tt = setTimeout(() => $('toast').classList.remove('show'), 2600); }
+function fmt(n) { n = Number(n) || 0; if (n < 1024) return n + ' B'; const u = ['KB','MB','GB','TB']; let i = -1;
+  while (n >= 1024 && i < 3) { n /= 1024; i++; } return n.toFixed(1) + ' ' + u[i]; }
+async function api(p, body) {
+  const r = await fetch(p + (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN), {
+    method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return r.json();
+}
+async function refresh() {
+  try {
+    const s = await api('/api/state');
+    if (s.error) { toast(s.error); return; }
+    const st = s.stats || {};
+    $('speed').textContent = (st.speed || 0).toFixed(2) + ' MB/s';
+    $('meta').textContent = '活动 ' + (st.active || 0) + ' · 已下 ' + fmt(st.done_bytes || 0);
+    $('tasks').innerHTML = (s.tasks || []).slice(0, 12).map((t) =>
+      '<div class="task"><div class="nm">' + esc(t.name) + '</div>' +
+      '<div class="sub">' + esc(t.status) + ' · ' + (t.progress * 100).toFixed(1) + '% · ' + fmt(t.bytes_done) + ' / ' + fmt(t.size) + '</div>' +
+      '<div class="bar"><i style="width:' + Math.round((t.progress || 0) * 100) + '%"></i></div></div>'
+    ).join('') || '<div class="meta" style="margin-top:10px">暂无任务</div>';
+  } catch (_) {}
+}
+function esc(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+$('send').onclick = async () => {
+  const text = $('link').value.trim();
+  if (!text) return;
+  const j = await api('/api/quick', { text });
+  if (j.ok) { $('link').value = ''; toast('已发送到电脑 KLEE'); refresh(); }
+  else toast(j.error || '发送失败');
+};
+$('pauseAll').onclick = async () => { await api('/api/pause-all', {}); refresh(); };
+$('resumeAll').onclick = async () => { await api('/api/resume-all', {}); refresh(); };
+refresh();
+setInterval(refresh, 1200);
+</script>
+</body>
+</html>

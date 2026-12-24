@@ -24,6 +24,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+import providers
+
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "quark-cloud-drive/3.20.0 Chrome/112.0.5615.165 Electron/24.1.3.8 Safari/537.36 Channel/pckk_other_ch")
 API_HDRS = {
@@ -43,6 +45,7 @@ STATE_DIR = os.path.join(DATA_DIR, "state")
 SETTINGS_PATH = os.path.join(DATA_DIR, "settings.json")
 TASKS_PATH = os.path.join(DATA_DIR, "tasks.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
+SUBS_PATH = os.path.join(DATA_DIR, "subscriptions.json")
 
 DEFAULT_SETTINGS = {
     "dest_dir": os.path.join(os.path.expanduser("~"), "Downloads", "KLEE"),
@@ -74,6 +77,17 @@ DEFAULT_SETTINGS = {
     "short_first": False,     # schedule smaller queued tasks first
     "ui_scale": 100,          # 100 / 115 / 130 percent
     "context_menu": False,    # HKCU "用 KLEE 下载" shell verb for links/files
+    # v1.9 streaming / multi-pan / automation
+    "uc_cookie": "",          # optional UC __pus cookie for faster UC downloads
+    "fsync_chunks": False,    # fsync after each chunk (power-loss safety, slower)
+    "post_cmd": "",           # command run after a task finishes; {path} {dir} {name}
+    "unzip_archive": False,   # auto extract .rar / .7z via 7z/UnRAR when installed
+    "media_info": True,       # probe duration/resolution/codec with ffprobe when available
+    "webhook_url": "",        # POST JSON on task done/error (WeCom/DingTalk/Server酱/...)
+    "webhook_events": "done,error",
+    "remote_enabled": False,  # LAN mobile control listener (token required)
+    "remote_token": "",       # auto-generated 32-hex token when enabling
+    "sub_interval_h": 6,      # subscription scan interval in hours
 }
 
 def _play_done_sound() -> bool:
@@ -176,6 +190,99 @@ def _extract_zip_safe(path: str) -> str:
                 raise RuntimeError("zip path escapes target directory")
         z.extractall(out)
     return out
+
+
+def _find_tool(names):
+    for n in names:
+        p = shutil.which(n)
+        if p:
+            return p
+    for base in (r"C:\Program Files\7-Zip", r"C:\Program Files (x86)\7-Zip",
+                 r"C:\Program Files\WinRAR", r"C:\ffmpeg\bin"):
+        for n in names:
+            p = os.path.join(base, n)
+            if os.path.isfile(p):
+                return p
+    return ""
+
+
+def _probe_media(path: str) -> dict:
+    """Optional media info via ffprobe (installed separately / in PATH)."""
+    exe = _find_tool(("ffprobe", "ffprobe.exe"))
+    if not exe or not os.path.isfile(path):
+        return {}
+    try:
+        import shlex
+        cmd = [exe, "-v", "error", "-show_entries",
+               "format=duration:stream=codec_type,codec_name,width,height",
+               "-of", "json", path]
+        r = subprocess.run(cmd, capture_output=True, timeout=45, text=True)
+        if r.returncode != 0:
+            return {}
+        j = json.loads(r.stdout or "{}")
+        out = {}
+        try:
+            out["duration"] = round(float((j.get("format") or {}).get("duration") or 0), 1)
+        except Exception:
+            pass
+        for s in (j.get("streams") or []):
+            if s.get("codec_type") == "video":
+                out["codec"] = s.get("codec_name") or ""
+                w, h = int(s.get("width") or 0), int(s.get("height") or 0)
+                res = ""
+                if h >= 2160 or w >= 3840:
+                    res = "4K"
+                elif h >= 1440 or w >= 2560:
+                    res = "2K"
+                elif h >= 1080:
+                    res = "1080P"
+                elif h >= 720:
+                    res = "720P"
+                elif h > 0:
+                    res = "%dP" % h
+                out["resolution"] = res
+                break
+        return out
+    except Exception:
+        return {}
+
+
+def _extract_archive(path: str) -> str:
+    """Extract .rar / .7z using an installed 7z or WinRAR (never bundled)."""
+    low = path.lower()
+    if low.endswith(".zip"):
+        return _extract_zip_safe(path)
+    out = os.path.splitext(path)[0]
+    os.makedirs(out, exist_ok=True)
+    if low.endswith(".rar"):
+        exe = _find_tool(("UnRAR.exe", "unrar", "7z.exe", "7za.exe", "7zz.exe"))
+        if not exe:
+            raise RuntimeError("未找到 7-Zip / WinRAR，跳过 .rar 解压")
+        cmd = ([exe, "x", "-y", "-o" + out, path] if exe.lower().endswith("unrar.exe")
+               else [exe, "x", "-y", "-o" + out, path])
+    else:
+        exe = _find_tool(("7z.exe", "7za.exe", "7zz.exe", "7z"))
+        if not exe:
+            raise RuntimeError("未找到 7-Zip，跳过 .7z 解压")
+        cmd = [exe, "x", "-y", "-o" + out, path]
+    r = subprocess.run(cmd, capture_output=True, timeout=3600)
+    if r.returncode != 0:
+        raise RuntimeError("解压失败：exit %s" % r.returncode)
+    return out
+
+
+def _run_post_cmd(cmd_tpl: str, path: str) -> str:
+    if not (cmd_tpl or "").strip():
+        return ""
+    import shlex
+    s = cmd_tpl.replace("{path}", path).replace("{dir}", os.path.dirname(path)) \
+               .replace("{name}", os.path.basename(path))
+    args = shlex.split(s, posix=(os.name != "nt"))
+    args = [a.strip('"') if a.startswith('"') and a.endswith('"') else a for a in args]
+    if not args:
+        return ""
+    r = subprocess.run(args, capture_output=True, timeout=300, text=True)
+    return "" if r.returncode == 0 else ("exit %s" % r.returncode)
 
 
 def apply_autostart(enable: bool) -> bool:
@@ -395,7 +502,8 @@ def safe_relpath(relpath: str) -> str:
     return "/".join(out)
 
 
-def fetch_range(url: str, start: int, end: int, holder: dict, timeout: int = 150):
+def fetch_range(url: str, start: int, end: int, holder: dict, timeout: int = 150,
+                extra_headers=None):
     """One Range request over a kept-alive connection; rebuilds connection on error."""
     sp = urllib.parse.urlsplit(url)
     host = sp.netloc
@@ -412,6 +520,8 @@ def fetch_range(url: str, start: int, end: int, holder: dict, timeout: int = 150
         holder["conn"] = conn
         holder["url"] = url
     h = {"User-Agent": UA, "Range": "bytes=%d-%d" % (start, end), "Accept": "*/*"}
+    if extra_headers:
+        h.update(extra_headers)
     try:
         conn.request("GET", path, headers=h)
         r = conn.getresponse()
@@ -437,6 +547,7 @@ class DownloadTask:
         self.mgr = mgr
         self.id = spec.get("id") or uuid.uuid4().hex[:10]
         self.pwd_id = spec["pwd_id"]
+        self.pan = spec.get("pan") or providers.PAN_QUARK
         self.passcode = spec.get("passcode", "")
         self.stoken = spec.get("stoken", "")
         self.fid = spec["fid"]
@@ -482,6 +593,7 @@ class DownloadTask:
         self.priority = int(spec.get("priority") or 0)   # 1 = pinned by user
         self.created_at = float(spec.get("created_at") or time.time())
         self.sha256 = spec.get("sha256") or ""
+        self.media = spec.get("media") or {}
         self._sanitized = False
         self._milestones = set()
         self._last_keepalive = 0.0
@@ -489,14 +601,14 @@ class DownloadTask:
     # ---- persistence
     def to_spec(self):
         return {
-            "id": self.id, "pwd_id": self.pwd_id, "passcode": self.passcode,
+            "id": self.id, "pwd_id": self.pwd_id, "pan": self.pan, "passcode": self.passcode,
             "stoken": self.stoken, "fid": self.fid, "fid_token": self.fid_token,
             "pdir_fid": self.pdir_fid, "name": self.name, "relpath": self.relpath,
             "size": self.size, "dest_dir": self.dest_dir, "status": self.status,
             "error": self.error, "auto_retry_n": self.auto_retry_n,
             "active_secs": round(self.active_secs, 1),
             "priority": self.priority, "created_at": self.created_at,
-            "sha256": self.sha256,
+            "sha256": self.sha256, "media": self.media,
         }
 
     def save_state(self):
@@ -721,6 +833,18 @@ class DownloadTask:
                         self.path = target
             if self.mgr.settings.get("auto_unzip") and self.path.lower().endswith(".zip"):
                 _extract_zip_safe(self.path)
+            if self.mgr.settings.get("unzip_archive") and \
+                    self.path.lower().endswith((".zip", ".rar", ".7z")):
+                _extract_archive(self.path)
+            if self.mgr.settings.get("media_info"):
+                info = _probe_media(self.path)
+                if info:
+                    self.media = info
+                    with self.mgr._lock:
+                        for item in self.mgr.history:
+                            if item.get("path") == self.path:
+                                item["media"] = info
+                        self.mgr._save_history()
             if self.mgr.settings.get("hash_on_done") and os.path.isfile(self.path):
                 h = hashlib.sha256()
                 with open(self.path, "rb") as f:
@@ -735,6 +859,8 @@ class DownloadTask:
                         if item.get("path") == self.path:
                             item["sha256"] = self.sha256
                     self.mgr._save_history()
+            if self.mgr.settings.get("post_cmd"):
+                _run_post_cmd(self.mgr.settings["post_cmd"], self.path)
         except Exception as e:
             self.error = "完成后处理失败：%s" % str(e)[:120]
         finally:
@@ -763,8 +889,11 @@ class DownloadTask:
             urls = [s["url"] for s in self.slots if s.get("url")]
         if not urls:
             raise RuntimeError("直链尚未签发完成，请等任务开始下载后再导出")
-        hdrs = ['--header="User-Agent: %s"' % UA,
-                '--header="Referer: https://pan.quark.cn/"']
+        dh = self.download_headers()
+        hdrs = ['--header="User-Agent: %s"' % dh.get("User-Agent", UA),
+                '--header="Referer: %s"' % dh.get("Referer", "https://pan.quark.cn/")]
+        if dh.get("Cookie"):
+            hdrs.append('--header="Cookie: %s"' % dh["Cookie"])
         if fmt == "urls":
             return "\n".join(urls)
         if fmt == "curl":
@@ -820,7 +949,8 @@ class DownloadTask:
                     end = start + span - 1
                     holder = {"conn": None, "url": None}
                     try:
-                        data = fetch_range(url, start, end, holder)
+                        data = fetch_range(url, start, end, holder,
+                                           extra_headers=self.download_headers())
                     finally:
                         c = holder.get("conn")
                         if c is not None:
@@ -844,13 +974,21 @@ class DownloadTask:
                 except Exception:
                     pass
 
-    # ---- signing
+    # ---- signing (provider-dispatched)
+    def _provider(self):
+        return providers.provider_for(self.pan)
+
+    def download_headers(self):
+        return self._provider().download_headers(
+            self.mgr.settings.get("uc_cookie", "") if self.pan == providers.PAN_UC else "")
+
     def _refresh_session(self):
         """Re-token and re-fetch the per-file share_fid_token (both are session-bound)."""
         try:
-            info = quark_token(self.pwd_id, self.passcode)
+            p = self._provider()
+            info = p.token(self.pwd_id, self.passcode)
             self.stoken = info["stoken"]
-            tok = find_fid_token(self.pwd_id, self.stoken, self.pdir_fid, self.fid)
+            tok = p.find_fid_token(self.pwd_id, self.stoken, self.pdir_fid, self.fid)
             if tok:
                 self.fid_token = tok
             return True
@@ -859,16 +997,17 @@ class DownloadTask:
             return False
 
     def _sign_one(self):
+        p = self._provider()
         if not self.stoken:
             if not self._refresh_session():
                 raise QuarkError(self.error or "no stoken")
         try:
-            return quark_sign(self.pwd_id, self.stoken, self.fid, self.fid_token)
+            return p.sign(self.pwd_id, self.stoken, self.fid, self.fid_token)
         except Exception:
             # stoken/fid_token expired or session-bound mismatch -> refresh once and retry
             if not self._refresh_session():
                 raise
-            return quark_sign(self.pwd_id, self.stoken, self.fid, self.fid_token)
+            return p.sign(self.pwd_id, self.stoken, self.fid, self.fid_token)
 
     def _signer_loop(self, stop=None):
         stop = stop or self.stop_flag
@@ -959,7 +1098,8 @@ class DownloadTask:
                     url = s["url"]
                     try:
                         t0 = time.monotonic()
-                        data = fetch_range(url, start, end, holder)
+                        data = fetch_range(url, start, end, holder,
+                                           extra_headers=self.download_headers())
                         self.mgr.pace(len(data))
                         dt = max(0.001, time.monotonic() - t0)
                         rate = len(data) / dt
@@ -977,6 +1117,8 @@ class DownloadTask:
                             if n <= 0:
                                 raise OSError("write failed")
                             w += n
+                        if self.mgr.settings.get("fsync_chunks"):
+                            os.fsync(fd)
                         ok = True
                         break
                     except Exception:
@@ -1085,12 +1227,15 @@ class Manager:
         self.last_notify_path = ""
         self.history = []
         self._load_history()
+        self.subscriptions = []
+        self._load_subs()
         self._clip_last = ""
         self._power_at = 0.0
         self._power_action = ""
         self._power_armed = False
         self._lock = threading.RLock()
         self.on_milestone = None   # injected by server: toast at 50% / 90%
+        self.on_remote_toggle = None  # injected by server: start/stop LAN listener
         self._pace_lock = threading.Lock()
         self._pace_tokens = 0.0
         self._pace_last = time.monotonic()
@@ -1104,8 +1249,11 @@ class Manager:
             apply_autostart(True)   # keep the registry path in sync after an exe move
         if self.settings.get("context_menu"):
             apply_context_menu(True)
+        if self.settings.get("uc_cookie"):
+            providers.set_uc_cookie(self.settings["uc_cookie"])
         threading.Thread(target=self._ticker, daemon=True).start()
         threading.Thread(target=self._clip_watcher, daemon=True).start()
+        threading.Thread(target=self._sub_loop, daemon=True).start()
 
     # ---- settings
     def _load_settings(self):
@@ -1166,6 +1314,35 @@ class Manager:
         if "context_menu" in patch:
             self.settings["context_menu"] = bool(patch["context_menu"])
             apply_context_menu(self.settings["context_menu"])
+        if "uc_cookie" in patch:
+            self.settings["uc_cookie"] = str(patch["uc_cookie"] or "").strip()
+            providers.set_uc_cookie(self.settings["uc_cookie"])
+        if "post_cmd" in patch:
+            self.settings["post_cmd"] = str(patch["post_cmd"] or "")[:500]
+        if "webhook_url" in patch:
+            self.settings["webhook_url"] = str(patch["webhook_url"] or "").strip()[:500]
+        if "webhook_events" in patch:
+            self.settings["webhook_events"] = str(patch["webhook_events"] or "done,error")
+        if "remote_enabled" in patch:
+            en = bool(patch["remote_enabled"])
+            self.settings["remote_enabled"] = en
+            if en and not self.settings.get("remote_token"):
+                self.settings["remote_token"] = uuid.uuid4().hex
+            if self.on_remote_toggle:
+                try:
+                    self.on_remote_toggle(en)
+                except Exception:
+                    pass
+        if "remote_token" in patch and patch["remote_token"]:
+            self.settings["remote_token"] = str(patch["remote_token"]).strip()
+        for bk in ("fsync_chunks", "unzip_archive", "media_info"):
+            if bk in patch:
+                self.settings[bk] = bool(patch[bk])
+        if "sub_interval_h" in patch:
+            try:
+                self.settings["sub_interval_h"] = max(1, int(patch["sub_interval_h"]))
+            except Exception:
+                pass
         if "after_all" in patch:
             act = str(patch["after_all"])
             self.settings["after_all"] = act if act in ("none", "sleep", "shutdown") else "none"
@@ -1252,15 +1429,17 @@ class Manager:
         self.update_settings({k: v for k, v in obj.items() if k in allowed})
         return self.settings
 
-    def self_test(self, pwd_id="", passcode=""):
+    def self_test(self, pwd_id="", passcode="", pan=providers.PAN_QUARK):
         """Layered diagnostics: signing / Range / disk write, without copying third-party code."""
         out = []
         # 1) network
         try:
             t0 = time.time()
-            s = socket.create_connection(("drive-pc.quark.cn", 443), timeout=4)
+            host = "pc-api.uc.cn" if pan == providers.PAN_UC else "drive-pc.quark.cn"
+            s = socket.create_connection((host, 443), timeout=4)
             s.close()
-            out.append({"step": "网络与 TLS 连通", "ok": True, "ms": int((time.time() - t0) * 1000)})
+            out.append({"step": "网络与 TLS 连通（%s）" % host, "ok": True,
+                        "ms": int((time.time() - t0) * 1000)})
         except Exception as e:
             out.append({"step": "网络与 TLS 连通", "ok": False, "error": str(e)[:120]})
             return out
@@ -1276,8 +1455,9 @@ class Manager:
             if probe is not None:
                 url = probe._sign_one()
             elif pwd_id:
-                s = self.session_for(pwd_id, passcode or "")
-                tree, _ = build_tree(pwd_id, s["stoken"])
+                prov = providers.provider_for(pan)
+                s = self.session_for(pwd_id, passcode or "", pan)
+                tree, _ = prov.build_tree(pwd_id, s["stoken"])
                 def _first_file(node):
                     if not _is_dir(node):
                         return node
@@ -1289,8 +1469,8 @@ class Manager:
                 f = _first_file(tree)
                 if not f:
                     raise RuntimeError("分享里没有文件")
-                tok = find_fid_token(pwd_id, s["stoken"], f.get("pdir_fid") or "", f["fid"])
-                url = quark_sign(pwd_id, s["stoken"], f["fid"], tok)
+                tok = prov.find_fid_token(pwd_id, s["stoken"], f.get("pdir_fid") or "", f["fid"])
+                url = prov.sign(pwd_id, s["stoken"], f["fid"], tok)
             else:
                 out.append({"step": "签发直链", "ok": None, "error": "没有活动任务，可先粘贴链接解析"})
             if url:
@@ -1324,6 +1504,142 @@ class Manager:
         except Exception as e:
             out.append({"step": "目标盘写入", "ok": False, "error": str(e)[:140]})
         return out
+
+    # ---- webhook notifications
+    def _send_webhook(self, event, task):
+        url = (self.settings.get("webhook_url") or "").strip()
+        if not url:
+            return
+        evs = [x.strip() for x in (self.settings.get("webhook_events") or "done,error").split(",")]
+        if event not in evs:
+            return
+        sz = task.size
+        for unit in ("B", "KB", "MB", "GB", "TB"):
+            if sz < 1024 or unit == "TB":
+                break
+            sz /= 1024.0
+        size_txt = ("%.1f %s" % (sz, unit)) if unit != "B" else ("%d B" % sz)
+        msg = ("KLEE %s：%s（%s）" % ("下载完成" if event == "done" else "下载出错",
+                                   task.name, size_txt))
+        if event == "error" and task.error:
+            msg += " · " + task.error
+        if "qyapi.weixin.qq.com" in url:
+            body = {"msgtype": "text", "text": {"content": msg}}
+        elif "oapi.dingtalk.com" in url:
+            body = {"msgtype": "text", "text": {"content": msg}}
+        else:
+            body = {"event": event, "app": "KLEE", "name": task.name, "size": task.size,
+                    "path": task.path, "error": task.error, "message": msg, "ts": time.time()}
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        def _post():
+            try:
+                req = urllib.request.Request(url, data=data,
+                                             headers={"Content-Type": "application/json;charset=UTF-8",
+                                                      "User-Agent": "KLEE-webhook/1.9"})
+                urllib.request.urlopen(req, timeout=10).read()
+            except Exception:
+                pass
+        threading.Thread(target=_post, daemon=True).start()
+
+    # ---- share subscriptions
+    def _load_subs(self):
+        try:
+            with open(SUBS_PATH, "r", encoding="utf-8") as f:
+                items = json.load(f)
+            if isinstance(items, list):
+                self.subscriptions = [x for x in items if isinstance(x, dict) and x.get("pwd_id")]
+        except Exception:
+            self.subscriptions = []
+
+    def _save_subs(self):
+        try:
+            tmp = SUBS_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.subscriptions, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, SUBS_PATH)
+        except Exception:
+            pass
+
+    def _flat_files(self, node, prefix=""):
+        out = []
+        for c in (node.get("children") or []):
+            name = c.get("name") or ""
+            rel = (prefix + "/" + name) if prefix else name
+            if c.get("dir"):
+                out.extend(self._flat_files(c, rel))
+            else:
+                out.append({"fid": c.get("fid") or "", "name": name, "relpath": rel,
+                            "size": int(c.get("size") or 0),
+                            "pdir_fid": c.get("pdir_fid") or "",
+                            "fid_token": c.get("share_fid_token") or ""})
+        return out
+
+    def sub_add(self, text, dest_dir=""):
+        pan, pwd_id, passcode = providers.detect_link(text)
+        s = self.session_for(pwd_id, passcode, pan)
+        tree, stats = providers.provider_for(pan).build_tree(pwd_id, s["stoken"])
+        files = self._flat_files(tree)
+        sid = uuid.uuid4().hex[:10]
+        entry = {
+            "id": sid, "pan": pan, "pwd_id": pwd_id, "passcode": passcode,
+            "title": s.get("title") or pwd_id, "url": "https://%s/s/%s" % (
+                "pan.quark.cn" if pan == providers.PAN_QUARK else "drive.uc.cn", pwd_id),
+            "dest_dir": (dest_dir or "").strip() or self.settings["dest_dir"],
+            "seen": {f["fid"]: f["size"] for f in files},
+            "file_count": len(files), "last_scan": time.time(), "created": time.time(),
+        }
+        self.subscriptions = [x for x in self.subscriptions
+                              if not (x.get("pan") == pan and x.get("pwd_id") == pwd_id)]
+        self.subscriptions.insert(0, entry)
+        self._save_subs()
+        return entry
+
+    def sub_remove(self, sid):
+        before = len(self.subscriptions)
+        self.subscriptions = [x for x in self.subscriptions if x.get("id") != sid]
+        self._save_subs()
+        return len(self.subscriptions) < before
+
+    def sub_list(self):
+        return list(self.subscriptions)
+
+    def sub_scan(self, force=False):
+        """Scan subscriptions for new files; returns {scan_count, new_tasks, errors}."""
+        interval = max(1, float(self.settings.get("sub_interval_h") or 6)) * 3600
+        now = time.time()
+        scanned, added, errors = 0, 0, []
+        for sub in list(self.subscriptions):
+            if not force and now - float(sub.get("last_scan") or 0) < interval:
+                continue
+            scanned += 1
+            try:
+                s = self.session_for(sub["pwd_id"], sub.get("passcode") or "", sub.get("pan") or "quark")
+                tree, _ = providers.provider_for(sub.get("pan") or "quark").build_tree(
+                    sub["pwd_id"], s["stoken"])
+                files = self._flat_files(tree)
+                seen = sub.get("seen") or {}
+                fresh = [f for f in files
+                         if f["fid"] and f["fid"] not in seen and f["size"] > 0]
+                if fresh:
+                    ids = self.create_tasks(sub["pwd_id"], sub.get("passcode") or "", fresh,
+                                            sub.get("dest_dir") or "", pan=sub.get("pan") or "quark")
+                    added += len(ids)
+                sub["seen"] = {f["fid"]: f["size"] for f in files}
+                sub["file_count"] = len(files)
+                sub["last_scan"] = now
+                self._save_subs()
+            except Exception as e:
+                errors.append("%s: %s" % (sub.get("title") or sub.get("pwd_id"), str(e)[:100]))
+        return {"scanned": scanned, "added": added, "errors": errors}
+
+    def _sub_loop(self):
+        while True:
+            time.sleep(600)
+            try:
+                if self.subscriptions:
+                    self.sub_scan()
+            except Exception:
+                pass
 
     # ---- tasks persistence
     def _load_tasks(self):
@@ -1364,6 +1680,42 @@ class Manager:
         except Exception:
             pass
 
+    def queue_export(self):
+        out = []
+        with self._lock:
+            for tid in self.order:
+                t = self.tasks.get(tid)
+                if not t:
+                    continue
+                spec = t.to_spec()
+                spec["done"] = sorted(t.done)
+                out.append(spec)
+        return json.dumps(out, ensure_ascii=False, indent=1)
+
+    def queue_import(self, raw):
+        items = json.loads(raw)
+        if not isinstance(items, list):
+            raise ValueError("队列文件格式不对")
+        added = 0
+        for sp in items:
+            if not isinstance(sp, dict) or not sp.get("pwd_id") or not sp.get("fid"):
+                continue
+            tid = sp.get("id") or uuid.uuid4().hex[:10]
+            if tid in self.tasks:
+                continue
+            sp["id"] = tid
+            if sp.get("status") in ("downloading", "signing", "verifying"):
+                sp["status"] = "queued"
+            t = DownloadTask(self, sp)
+            self.tasks[t.id] = t
+            self.order.append(t.id)
+            t.save_state()
+            added += 1
+        if added:
+            self.save_tasks()
+            self.schedule()
+        return added
+
     # ---- download history (independent from the task queue; persists across restarts)
     def _load_history(self):
         try:
@@ -1387,7 +1739,7 @@ class Manager:
         entry = {
             "id": uuid.uuid4().hex[:10], "name": task.name, "relpath": task.relpath,
             "size": task.size, "path": task.path, "dest_dir": task.dest_dir,
-            "pwd_id": task.pwd_id, "passcode": task.passcode, "fid": task.fid,
+            "pan": task.pan, "pwd_id": task.pwd_id, "passcode": task.passcode, "fid": task.fid,
             "pdir_fid": task.pdir_fid, "ts": time.time(),
             "elapsed": round(task.active_secs, 1),
         }
@@ -1441,35 +1793,39 @@ class Manager:
                       "name": h["name"], "size": h["size"],
                       "relpath": h.get("relpath") or h["name"]}]
             ids = self.create_tasks(h["pwd_id"], h.get("passcode") or "", items,
-                                    h.get("dest_dir") or "", allow_dup=True)
+                                    h.get("dest_dir") or "", allow_dup=True,
+                                    pan=h.get("pan") or providers.PAN_QUARK)
             return {"created": ids}
         except Exception as e:
             return {"created": [], "error": str(e)[:160]}
 
     # ---- share session
-    def session_for(self, pwd_id, passcode=""):
-        s = self.sessions.get(pwd_id)
+    def session_for(self, pwd_id, passcode="", pan=providers.PAN_QUARK):
+        key = (pan, pwd_id)
+        s = self.sessions.get(key)
         if s and time.time() - s["ts"] < 20 * 60 and (not passcode or s["passcode"] == passcode):
             return s
-        info = quark_token(pwd_id, passcode or "")
+        info = providers.provider_for(pan).token(pwd_id, passcode or "")
         s = {"stoken": info["stoken"], "title": info["title"], "author": info["author"],
-             "passcode": passcode or "", "ts": time.time()}
-        self.sessions[pwd_id] = s
+             "passcode": passcode or "", "pan": pan, "ts": time.time()}
+        self.sessions[key] = s
         return s
 
     def parse_share(self, text: str):
-        pwd_id, passcode = parse_link(text)
-        s = self.session_for(pwd_id, passcode)
-        tree, stats = build_tree(pwd_id, s["stoken"])
+        pan, pwd_id, passcode = providers.detect_link(text)
+        s = self.session_for(pwd_id, passcode, pan)
+        tree, stats = providers.provider_for(pan).build_tree(pwd_id, s["stoken"])
         return {
-            "pwd_id": pwd_id, "passcode": passcode, "title": s["title"],
+            "pan": pan, "pwd_id": pwd_id, "passcode": passcode, "title": s["title"],
             "author": s["author"], "tree": tree, "stats": stats,
         }
 
     # ---- task creation
-    def create_tasks(self, pwd_id: str, passcode: str, items: list, dest_dir: str = "", allow_dup: bool = False):
-        s = self.session_for(pwd_id, passcode or "")
+    def create_tasks(self, pwd_id: str, passcode: str, items: list, dest_dir: str = "",
+                     allow_dup: bool = False, pan: str = providers.PAN_QUARK):
+        s = self.session_for(pwd_id, passcode or "", pan)
         stoken = s["stoken"]
+        prov = providers.provider_for(pan)
         dest = (dest_dir or "").strip() or self.settings["dest_dir"]
         token_cache = {}
 
@@ -1482,7 +1838,7 @@ class Manager:
                 try:
                     page = 1
                     while True:
-                        lst, total = quark_detail(pwd_id, stoken, pdir_fid, page)
+                        lst, total = prov.detail(pwd_id, stoken, pdir_fid, page)
                         for x in lst:
                             if not _is_dir(x):
                                 m[x["fid"]] = x.get("share_fid_token") or ""
@@ -1502,7 +1858,7 @@ class Manager:
                 fid_token = fresh_token(pdir_fid, it["fid"]) or (it.get("fid_token") or "")
                 spec = {
                     "id": uuid.uuid4().hex[:10],
-                    "pwd_id": pwd_id, "passcode": passcode or "", "stoken": stoken,
+                    "pan": pan, "pwd_id": pwd_id, "passcode": passcode or "", "stoken": stoken,
                     "fid": it["fid"], "fid_token": fid_token, "pdir_fid": pdir_fid,
                     "name": it["name"], "relpath": it.get("relpath") or it["name"],
                     "size": int(it["size"]), "dest_dir": dest,
@@ -1583,6 +1939,7 @@ class Manager:
                 except Exception:
                     pass
         self._record_history(task)
+        self._send_webhook("done", task)
         if self.settings.get("notify_done", True) and self.on_notify:
             try:
                 self.last_notify_path = task.path
@@ -1594,6 +1951,7 @@ class Manager:
         self._check_after_all()
 
     def on_task_error(self, task):
+        self._send_webhook("error", task)
         self.save_tasks()
         self.schedule()
 

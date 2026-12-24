@@ -546,6 +546,10 @@ select.input { cursor: pointer; }
 }
 .row-act:hover { border-color: var(--accent); color: var(--accent); }
 
+.sub-list { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; }
+.sub-list .hist-row { align-items: center; }
+.hist-empty { text-align: center; color: var(--text-3); font-size: 12px; padding: 18px 0; }
+
 /* ---------- responsive ---------- */
 @media (max-width: 1200px) {
   .main { grid-template-columns: 500px 1fr; }

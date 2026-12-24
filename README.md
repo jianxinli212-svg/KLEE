@@ -1,4 +1,4 @@
-# KLEE — 夸克分享下载加速器 v1.8
+# KLEE — 夸克分享下载加速器 v1.9
 
 粘贴夸克分享链接 → 勾选文件 → 多直链并行下载。**不需要解析站、不需要登录账号、不限文件大小、单文件 exe 免安装。**
 
@@ -64,10 +64,22 @@
 | `engine.py` | 夸克接口 + 多直链下载引擎 + 任务管理 + 剪贴板监听 / 完成后电源策略 |
 | `server.py` | 本地 HTTP API（含 `/api/quick` `/api/pick-folder` `/api/cancel-power` `/api/quit` `/api/update/*`） |
 | `updater.py` | GitHub Release 版本检查、单文件 exe 自下载/校验/热替换与重启 |
+| `providers.py` | 夸克 / UC 分享解析层（链接识别、token、目录树、签直链） |
+| `remote.py` | 可选手机局域网控制台（token 鉴权，默认关闭） |
 | `winutil.py` | 现代 Windows 文件夹选择对话框（IFileOpenDialog，ctypes） |
 | `winframe.py` | 无边框窗口壳：裁掉 Chromium 自绘标题栏、圆角、伪最大化/拖动、系统托盘图标 + 完成通知气泡、窗口位置/大小/最大化记忆（`window.json`）（ctypes） |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / icon.png） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.9 更新（边下边播 / 多网盘 / 手机控制 / 追更）
+
+- **边下边播**：任务卡片「边下边播」，本地 `/stream/<id>` 只 serving 已下完的连续分片区间（支持 `Range` / `HEAD`），自动调起 VLC；未装 VLC 时给出播放地址。大视频不用等 100% 就能先看
+- **UC 网盘**：`providers.py` 抽象分享解析层，粘贴 `drive.uc.cn/s/…` / `fast.uc.cn/s/…` 即可解析、下载、断点续传、批量解析；UC 业务主机 `pc-api.uc.cn`（`pr=UCBrowser` + `Origin`），可选填 UC Cookie 提速（游客约 100 KB/s/连接）
+- **Webhook 通知**：企业微信 / 钉钉 / Server酱 / 自定义 POST JSON，完成与出错按需推送
+- **手机局域网控制**（默认关）：开启后生成 32 位随机 token，同 Wi-Fi 手机打开带 token 的网址即可贴链接、看进度、暂停/继续；每次请求鉴权，无 token 直接 401
+- **分享订阅追更**：订阅夸克 / UC 分享链接，定期扫描目录，发现新文件自动入队（按文件名+大小去重），支持「立即扫描」
+- **完成后扩展**：可选计算视频分辨率/时长/编码（有 ffprobe 时）、自动解压 `.rar/.7z`（需本机 7-Zip/WinRAR）、自定义命令（`{path}` `{dir}` `{name}`）、分片 `fsync` 掉电保护
+- **队列导入导出**：含已下载分片位图，换机/重装不丢进度；浏览器扩展自动探测 17890–17895 端口
 
 ## v1.8 更新（挂机稳定性 + 自动化）
 

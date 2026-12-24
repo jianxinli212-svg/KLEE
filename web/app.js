@@ -48,6 +48,14 @@ const els = {
   setLimitMb: $('setLimitMb'), setOrganize: $('setOrganize'), setUnzip: $('setUnzip'),
   setHash: $('setHash'), setMilestone: $('setMilestone'), setDedup: $('setDedup'),
   setShortFirst: $('setShortFirst'), setContextMenu: $('setContextMenu'),
+  subBtn: $('subBtn'), subMask: $('subMask'), subClose: $('subClose'), subDone: $('subDone'),
+  subInput: $('subInput'), subAddBtn: $('subAddBtn'), subList: $('subList'), subScanBtn: $('subScanBtn'),
+  setUcCookie: $('setUcCookie'), setWebhook: $('setWebhook'), setWebhookEvents: $('setWebhookEvents'),
+  setSubInterval: $('setSubInterval'), setRemote: $('setRemote'), remoteUrlRow: $('remoteUrlRow'),
+  remoteUrl: $('remoteUrl'), copyRemoteUrl: $('copyRemoteUrl'), setFsync: $('setFsync'),
+  setUnzipArc: $('setUnzipArc'), setMediaInfo: $('setMediaInfo'), setPostCmd: $('setPostCmd'),
+  exportQueueBtn: $('exportQueueBtn'), importQueueBtn: $('importQueueBtn'),
+  importQueueFile: $('importQueueFile'),
   updBadge: $('updBadge'), updText: $('updText'), checkUpdBtn: $('checkUpdBtn'),
   installUpdBtn: $('installUpdBtn'), updBar: $('updBar'), updBarFill: $('updBarFill'),
   updNotes: $('updNotes'),
@@ -117,7 +125,7 @@ function toast(msg, kind) {
 
 /* ---------- parse (single link or many links pasted at once) ---------- */
 function extractShareSegments(text) {
-  const re = /pan\.quark\.cn\/s\/[0-9a-zA-Z]+/g;
+  const re = /(?:pan\.quark\.cn|drive\.uc\.cn|fast\.uc\.cn)\/s\/[0-9a-zA-Z]+/g;
   const ms = [];
   let m;
   while ((m = re.exec(text)) !== null) ms.push({ index: m.index, end: re.lastIndex });
@@ -220,7 +228,7 @@ async function doParse() {
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || '解析失败');
-      let idx = state.shares.findIndex((s) => s.pwd_id === j.pwd_id);
+      let idx = state.shares.findIndex((s) => s.pwd_id === j.pwd_id && (s.pan || 'quark') === (j.pan || 'quark'));
       if (idx >= 0) {
         j.sel = (state.shares[idx] && state.shares[idx].sel instanceof Set) ? state.shares[idx].sel : new Set();
         state.shares[idx] = j;
@@ -573,7 +581,8 @@ els.downloadBtn.addEventListener('click', async () => {
   try {
     const r = await fetch('/api/tasks', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pwd_id: state.parsed.pwd_id, passcode: state.parsed.passcode, items, dest_dir: destDir }),
+      body: JSON.stringify({ pan: state.parsed.pan || 'quark', pwd_id: state.parsed.pwd_id,
+                             passcode: state.parsed.passcode, items, dest_dir: destDir }),
     });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || '创建任务失败');
@@ -599,6 +608,10 @@ const ACTIONS = {
 
 function actionsHtml(t) {
   const acts = ACTIONS[t.status] || [];
+  const isVideo = /\.(mp4|mkv|avi|mov|flv|webm|ts|m2ts|rmvb|wmv)$/i.test(t.name || '');
+  if (isVideo && ['downloading', 'paused', 'done'].includes(t.status)) {
+    acts.splice(1, 0, ['play', '边下边播']);
+  }
   return acts.map((a) => '<button type="button" data-act="' + a[0] + '">' + a[1] + '</button>').join('');
 }
 
@@ -665,6 +678,18 @@ function updateTaskEl(el, t) {
   } else if (errEl) {
     errEl.remove();
   }
+
+  let mediaEl = el.querySelector('.t-media');
+  if (t.status === 'done' && t.media && (t.media.resolution || t.media.duration)) {
+    if (!mediaEl) {
+      mediaEl = document.createElement('span');
+      mediaEl.className = 't-media mono';
+      mediaEl.style.cssText = 'font-size:10px;color:var(--text-3);';
+      el.querySelector('.task-stats').appendChild(mediaEl);
+    }
+    const mm = Math.floor((t.media.duration || 0) / 60);
+    mediaEl.textContent = [t.media.resolution, t.media.codec, mm ? mm + ' 分钟' : ''].filter(Boolean).join(' · ');
+  } else if (mediaEl) mediaEl.remove();
 
   let shaEl = el.querySelector('.t-sha');
   if (t.status === 'done' && t.sha256) {
@@ -789,6 +814,17 @@ els.taskList.addEventListener('click', async (e) => {
     openLinkDialog(id);
     return;
   }
+  if (b.dataset.act === 'play') {
+    try {
+      const j = await (await fetch('/api/play', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ task_id: id }),
+      })).json();
+      if (j.ok) toast(j.launched ? '已用 VLC 打开边下边播' : '未找到 VLC，播放地址：' + j.url, 'ok');
+      else toast(j.error || '暂不可播放', 'err');
+    } catch (_) { toast('播放启动失败', 'err'); }
+    return;
+  }
   b.disabled = true;
   try {
     await fetch('/api/tasks/' + id + '/' + b.dataset.act, { method: 'POST' });
@@ -854,6 +890,16 @@ async function openSettings() {
     els.setDedup.checked = s.dedup_check !== false;
     els.setShortFirst.checked = !!s.short_first;
     els.setContextMenu.checked = !!s.context_menu;
+    els.setUcCookie.value = s.uc_cookie || '';
+    els.setWebhook.value = s.webhook_url || '';
+    els.setWebhookEvents.value = s.webhook_events || 'done,error';
+    els.setSubInterval.value = s.sub_interval_h || 6;
+    els.setRemote.checked = !!s.remote_enabled;
+    els.setFsync.checked = !!s.fsync_chunks;
+    els.setUnzipArc.checked = !!s.unzip_archive;
+    els.setMediaInfo.checked = s.media_info !== false;
+    els.setPostCmd.value = s.post_cmd || '';
+    refreshRemoteUrl();
     applyUiScale(s.ui_scale || 100);
     els.settingsMask.hidden = false;
     els.setDest.focus();
@@ -872,6 +918,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !els.settingsMask.hidden) { closeSettings(); return; }
   if (e.key === 'Escape' && !els.linkMask.hidden) { els.linkMask.hidden = true; return; }
   if (e.key === 'Escape' && !els.gSearchMask.hidden) { els.gSearchMask.hidden = true; return; }
+  if (e.key === 'Escape' && !els.subMask.hidden) { els.subMask.hidden = true; return; }
   const tag = (e.target && e.target.tagName || '').toLowerCase();
   const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
   if (!typing && e.key === 'Backspace' && state.crumbs.length && !isSearching()) {
@@ -912,6 +959,15 @@ els.settingsSave.addEventListener('click', async () => {
     dedup_check: els.setDedup.checked,
     short_first: els.setShortFirst.checked,
     context_menu: els.setContextMenu.checked,
+    uc_cookie: els.setUcCookie.value.trim(),
+    webhook_url: els.setWebhook.value.trim(),
+    webhook_events: els.setWebhookEvents.value,
+    sub_interval_h: parseInt(els.setSubInterval.value, 10) || 6,
+    remote_enabled: els.setRemote.checked,
+    fsync_chunks: els.setFsync.checked,
+    unzip_archive: els.setUnzipArc.checked,
+    media_info: els.setMediaInfo.checked,
+    post_cmd: els.setPostCmd.value.trim(),
   };
   try {
     const r = await fetch('/api/settings', {
@@ -1440,4 +1496,109 @@ els.gSearchList.addEventListener('click', async (e) => {
     const t = (state.lastSnap && state.lastSnap.tasks || []).find((x) => x.id === row.dataset.id);
     if (t) { await fetch('/api/tasks/' + t.id + '/reveal', { method: 'POST' }); toast('已定位文件', 'ok'); }
   }
+});
+
+/* ---------- v1.9: subscriptions, remote console, queue import/export ---------- */
+async function refreshRemoteUrl() {
+  try {
+    const j = await (await fetch('/api/remote/status')).json();
+    els.remoteUrlRow.hidden = !j.running;
+    els.remoteUrl.value = j.url || '';
+  } catch (_) { els.remoteUrlRow.hidden = true; }
+}
+els.copyRemoteUrl.addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(els.remoteUrl.value); toast('局域网地址已复制', 'ok'); }
+  catch (_) { els.remoteUrl.select(); document.execCommand('copy'); toast('已复制', 'ok'); }
+});
+els.setRemote.addEventListener('change', async () => {
+  if (!els.setRemote.checked) { els.remoteUrlRow.hidden = true; return; }
+  toast('保存设置后生效，设置里会显示手机访问地址', 'ok');
+});
+
+async function openSubs() {
+  els.subMask.hidden = false;
+  await renderSubs();
+}
+async function renderSubs() {
+  try {
+    const j = await (await fetch('/api/subs')).json();
+    const items = j.items || [];
+    els.subList.innerHTML = items.map((s) =>
+      '<div class="hist-row" data-sub="' + esc(s.id) + '">' +
+      '<div class="hist-main"><div class="hist-name">' + esc(s.title || s.pwd_id) +
+      (s.pan === 'uc' ? ' <span class="field-sub">[UC]</span>' : '') + '</div>' +
+      '<div class="hist-sub mono">' + (s.file_count || 0) + ' 个文件 · 上次扫描 ' +
+      fmtDate((s.last_scan || 0) * 1000) + ' · ' + esc(s.url || '') + '</div></div>' +
+      '<button class="btn-ghost btn-sm" data-sub-remove="' + esc(s.id) + '" type="button">移除</button></div>'
+    ).join('') || '<div class="hist-empty">还没有订阅，粘贴分享链接添加即可</div>';
+  } catch (_) { els.subList.innerHTML = ''; }
+}
+els.subBtn.addEventListener('click', openSubs);
+els.subClose.addEventListener('click', () => { els.subMask.hidden = true; });
+els.subDone.addEventListener('click', () => { els.subMask.hidden = true; });
+els.subMask.addEventListener('click', (e) => { if (e.target === els.subMask) els.subMask.hidden = true; });
+els.subAddBtn.addEventListener('click', async () => {
+  const text = els.subInput.value.trim();
+  if (!text) return;
+  els.subAddBtn.disabled = true;
+  try {
+    const r = await fetch('/api/subs/add', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || '添加失败');
+    els.subInput.value = '';
+    toast('已订阅：' + (j.item && j.item.title || text), 'ok');
+    await renderSubs();
+  } catch (e) { toast(e.message || '订阅失败', 'err'); }
+  els.subAddBtn.disabled = false;
+});
+els.subList.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-sub-remove]');
+  if (!b) return;
+  try {
+    await fetch('/api/subs/remove', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: b.dataset.subRemove }),
+    });
+    toast('已移除订阅', 'ok');
+    await renderSubs();
+  } catch (_) {}
+});
+els.subScanBtn.addEventListener('click', async () => {
+  els.subScanBtn.disabled = true;
+  try {
+    const j = await (await fetch('/api/subs/scan', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force: true }),
+    })).json();
+    toast('扫描 ' + j.scanned + ' 个订阅，新增 ' + j.added + ' 个任务' +
+      (j.errors && j.errors.length ? '，' + j.errors.length + ' 个失败' : ''), j.errors && j.errors.length ? 'err' : 'ok');
+    await renderSubs();
+    poll();
+  } catch (_) { toast('扫描失败', 'err'); }
+  els.subScanBtn.disabled = false;
+});
+els.exportQueueBtn.addEventListener('click', async () => {
+  try {
+    const j = await (await fetch('/api/queue/export')).json();
+    downloadJson(j.json, 'KLEE-queue.json');
+    toast('队列已导出', 'ok');
+  } catch (_) { toast('导出失败', 'err'); }
+});
+els.importQueueBtn.addEventListener('click', () => els.importQueueFile.click());
+els.importQueueFile.addEventListener('change', async () => {
+  const f = els.importQueueFile.files && els.importQueueFile.files[0];
+  if (!f) return;
+  try {
+    const txt = await f.text();
+    const j = await (await fetch('/api/queue/import', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ json: txt }),
+    })).json();
+    toast('已导入 ' + (j.imported || 0) + ' 个任务', 'ok');
+    poll();
+  } catch (e) { toast('导入失败', 'err'); }
+  els.importQueueFile.value = '';
 });
