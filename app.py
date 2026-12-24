@@ -45,6 +45,39 @@ def find_port(prefer=PREFERRED_PORT, tries=40):
     raise RuntimeError("no free port")
 
 
+def write_port(port):
+    try:
+        os.makedirs(engine.DATA_DIR, exist_ok=True)
+        with open(os.path.join(engine.DATA_DIR, "port"), "w", encoding="ascii") as f:
+            f.write(str(port))
+    except Exception:
+        pass
+
+
+def submit_cli_links(port):
+    """Forward share links passed on the command line (or via the Windows context menu)."""
+    links = []
+    for a in sys.argv[1:]:
+        if "pan.quark.cn/s/" in a or a.lower().endswith(".txt"):
+            if a.lower().endswith(".txt") and os.path.isfile(a):
+                try:
+                    links.append(open(a, encoding="utf-8", errors="replace").read())
+                except Exception:
+                    pass
+            else:
+                links.append(a)
+    if not links:
+        return False
+    data = json.dumps({"text": "\n".join(links)}).encode("utf-8")
+    try:
+        req = urllib.request.Request("http://127.0.0.1:%d/api/quick" % port, data=data,
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=5).read()
+        return True
+    except Exception:
+        return False
+
+
 def main():
     threading.stack_size(256 * 1024)
     # detached sibling launched by the updater: swap the binary after the parent exits
@@ -63,6 +96,8 @@ def main():
 
     # an instance is already running -> just bring up its window
     if is_klee_running(PREFERRED_PORT) and not no_open:
+        write_port(PREFERRED_PORT)
+        submit_cli_links(PREFERRED_PORT)
         url = "http://127.0.0.1:%d/" % PREFERRED_PORT
         if use_browser:
             import webbrowser
@@ -72,8 +107,10 @@ def main():
         return
 
     port = find_port()
+    write_port(port)
     httpd = server.make_server(port)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    submit_cli_links(port)
     url = "http://127.0.0.1:%d/" % port
     boot = time.time()
     try:

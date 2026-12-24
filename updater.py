@@ -26,7 +26,7 @@ import urllib.request
 DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.dirname(os.path.abspath(__file__)), "KLEE")
 STATE_PATH = os.path.join(DATA_DIR, "update.json")
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 REPO = "jianxinli212-svg/KLEE"
 LATEST_API = "https://api.github.com/repos/%s/releases/latest" % REPO
 ASSET_NAME = "KLEE.exe"

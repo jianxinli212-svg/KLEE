@@ -31,6 +31,9 @@
       </div>
       <button type="submit" class="btn-primary" id="parseBtn">解析</button>
     </form>
+    <button class="icon-btn" id="gSearchBtn" title="全局搜索" aria-label="全局搜索">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+    </button>
     <button class="upd-badge" id="updBadge" type="button" hidden>新版本</button>
     <button class="icon-btn" id="settingsBtn" title="设置" aria-label="设置">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
@@ -73,6 +76,16 @@
           <button class="chip" data-kind="archive" type="button">压缩包</button>
           <button class="chip" data-kind="big" type="button">≥1GB</button>
         </div>
+        <div class="filter-rule">
+          <span class="field-sub">自动勾选</span>
+          <select id="autoRule" class="input input-sm" title="按规则自动勾选全部文件">
+            <option value="none">关闭</option>
+            <option value="video">仅视频</option>
+            <option value="big">≥1GB</option>
+            <option value="video_big">视频且 ≥1GB</option>
+            <option value="no_small">排除小文件与杂项</option>
+          </select>
+        </div>
       </div>
       <div class="crumb-bar" id="crumbBar" hidden>
         <button class="crumb-back" id="crumbBack" type="button" title="返回上一级" aria-label="返回上一级">
@@ -97,7 +110,7 @@
           <div class="empty-tags mono">
             <span>免登录</span><span>不限大小</span><span>多直链加速</span>
           </div>
-          <div class="empty-ver mono">KLEE v1.7 · 蒙德炸鱼大王 制作</div>
+          <div class="empty-ver mono">KLEE v1.8 · 蒙德炸鱼大王 制作</div>
         </div>
         <div class="file-list" id="fileList" hidden></div>
       </div>
@@ -274,7 +287,65 @@
         </span>
         <input type="checkbox" id="setAutoUpdate" class="switch">
       </label>
-      <p class="hint ver-line">KLEE v1.7 · 蒙德炸鱼大王 制作</p>
+      <details class="adv-details">
+        <summary>高级设置 · 挂机 / 限速 / 自动化</summary>
+        <div class="adv-body">
+          <div class="field">
+            <span class="field-label">性能预设</span>
+            <div class="preset-row">
+              <button class="btn-ghost btn-sm" id="presetEco" type="button">省电 6×24</button>
+              <button class="btn-ghost btn-sm" id="presetStd" type="button">标准 12×48</button>
+              <button class="btn-ghost btn-sm" id="presetFull" type="button">满速 20×64</button>
+            </div>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">界面缩放</span>
+              <select id="setUiScale" class="input">
+                <option value="100">100%</option><option value="115">115%</option><option value="130">130%</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">剩余空间低于 (GB) 时暂停</span>
+              <input id="setMinFree" class="input mono" type="number" min="0" max="500" step="0.5">
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">全局限速 MB/s（0=不限）</span>
+              <input id="setSpeedLimit" class="input mono" type="number" min="0" max="1000">
+            </label>
+            <label class="field">
+              <span class="field-label">单任务时长上限（小时，0=不限）</span>
+              <input id="setMaxHours" class="input mono" type="number" min="0" max="999">
+            </label>
+          </div>
+          <div class="field">
+            <span class="field-label">定时限速窗口（跨午夜有效）</span>
+            <div class="field-row">
+              <input id="setLimitFrom" class="input mono" type="number" min="-1" max="23" title="起始小时，-1 关闭">
+              <input id="setLimitTo" class="input mono" type="number" min="0" max="23" title="结束小时">
+              <input id="setLimitMb" class="input mono" type="number" min="0" max="1000" title="窗口内限速 MB/s">
+            </div>
+            <span class="field-sub">依次填：起始小时(-1关闭) / 结束小时 / 窗口内 MB/s，例如 8 / 23 / 20</span>
+          </div>
+          <label class="switch-row"><span class="switch-text"><span class="field-label">完成后自动归类</span><span class="field-sub">按视频/压缩包/音频等移入子目录</span></span><input type="checkbox" id="setOrganize" class="switch"></label>
+          <label class="switch-row"><span class="switch-text"><span class="field-label">完成后自动解压 .zip</span><span class="field-sub">在同目录解压，带路径穿越防护</span></span><input type="checkbox" id="setUnzip" class="switch"></label>
+          <label class="switch-row"><span class="switch-text"><span class="field-label">完成后计算 SHA-256</span><span class="field-sub">写入历史记录，方便对照官方校验值</span></span><input type="checkbox" id="setHash" class="switch"></label>
+          <label class="switch-row"><span class="switch-text"><span class="field-label">进度里程碑提示</span><span class="field-sub">到 50% / 90% 时轻提示一次</span></span><input type="checkbox" id="setMilestone" class="switch"></label>
+          <label class="switch-row"><span class="switch-text"><span class="field-label">重复下载检测</span><span class="field-sub">与历史同名同大小的文件不重复下载（历史里「重新下载」不受影响）</span></span><input type="checkbox" id="setDedup" class="switch"></label>
+          <label class="switch-row"><span class="switch-text"><span class="field-label">短任务优先</span><span class="field-sub">队列按文件大小升序调度，任务卡片可「置顶」</span></span><input type="checkbox" id="setShortFirst" class="switch"></label>
+          <label class="switch-row"><span class="switch-text"><span class="field-label">添加到右键菜单</span><span class="field-sub">右键文件或链接文本「用 KLEE 下载」</span></span><input type="checkbox" id="setContextMenu" class="switch"></label>
+          <div class="ext-row adv-tools">
+            <button class="btn-ghost btn-sm" id="selfTestBtn" type="button">运行自检</button>
+            <button class="btn-ghost btn-sm" id="exportSettingsBtn" type="button">导出设置</button>
+            <button class="btn-ghost btn-sm" id="importSettingsBtn" type="button">导入设置</button>
+            <input type="file" id="importSettingsFile" accept=".json,application/json" hidden>
+          </div>
+          <div id="selfTestResult" class="upd-notes" hidden></div>
+        </div>
+      </details>
+      <p class="hint ver-line">KLEE v1.8 · 蒙德炸鱼大王 制作</p>
     </div>
     <div class="modal-foot">
       <button class="btn-ghost btn-quit" id="quitBtn" type="button">退出 KLEE</button>
@@ -355,7 +426,54 @@
     <div class="hist-list" id="histList"></div>
     <div class="modal-foot">
       <span class="field-sub hist-note" id="histNote"></span>
+      <button class="btn-ghost btn-sm" id="exportHistoryBtn" type="button">导出历史</button>
       <button class="btn-primary" id="histDone" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="linkMask" hidden>
+  <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="linkTitle">
+    <div class="modal-head">
+      <h2 id="linkTitle">导出直链</h2>
+      <button class="icon-btn" id="linkClose" aria-label="关闭" type="button">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <p class="hint">导出当前任务已签发的 CDN 直链与请求头，可交给 aria2 / IDM / curl 接管。直链带时效，过期需重新解析。</p>
+      <div class="chips link-formats" id="linkFormats">
+        <button class="chip active" data-fmt="aria2" type="button">aria2c</button>
+        <button class="chip" data-fmt="curl" type="button">curl</button>
+        <button class="chip" data-fmt="urls" type="button">纯链接</button>
+      </div>
+      <textarea id="linkText" class="input mono link-text" spellcheck="false" readonly></textarea>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-ghost" id="linkDownload" type="button">存为 .txt</button>
+      <button class="btn-primary" id="linkCopy" type="button">复制</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="gSearchMask" hidden>
+  <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="gSearchTitle">
+    <div class="modal-head">
+      <h2 id="gSearchTitle">全局搜索</h2>
+      <button class="icon-btn" id="gSearchClose" aria-label="关闭" type="button">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="hist-top">
+      <div class="filter-search hist-search">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+        <input id="gSearchInput" type="text" spellcheck="false" autocomplete="off" placeholder="搜索分享 / 队列任务 / 下载历史…">
+      </div>
+    </div>
+    <div class="hist-list" id="gSearchList"></div>
+    <div class="modal-foot">
+      <span class="field-sub" id="gSearchNote">同时检索已解析分享、当前队列与历史记录</span>
+      <button class="btn-primary" id="gSearchDone" type="button">关闭</button>
     </div>
   </div>
 </div>

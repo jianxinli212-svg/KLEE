@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KLEE Mini</title>
+<style>
+:root {
+  --bg: oklch(97.6% 0.011 78);
+  --inset: oklch(95.2% 0.017 72);
+  --line: oklch(89.5% 0.024 66);
+  --text: oklch(32% 0.045 45);
+  --text-3: oklch(62% 0.032 56);
+  --accent: oklch(63% 0.19 35);
+  --accent-ink: oklch(99.5% 0.004 82);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font: 12.5px "Segoe UI", "Microsoft YaHei UI", sans-serif; padding: 12px; user-select: none; }
+.head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.head img { width: 22px; height: 22px; border-radius: 6px; }
+.head b { font-size: 13px; font-weight: 600; }
+.head .spacer { flex: 1; }
+.head .mini-open { border: none; background: none; color: var(--accent); font-size: 11.5px; cursor: pointer; }
+.speed { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.meta { color: var(--text-3); font-size: 11px; margin-top: 2px; }
+.cur { margin-top: 9px; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar { height: 5px; border-radius: 999px; background: var(--inset); overflow: hidden; margin-top: 6px; }
+.bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s; }
+.btns { display: flex; gap: 8px; margin-top: 12px; }
+button.act { flex: 1; height: 30px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 11.5px; cursor: pointer; }
+button.act:hover { border-color: var(--accent); color: var(--accent); }
+button.act.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+</style>
+</head>
+<body>
+<div class="head">
+  <img src="/icon.png?v=15" alt="">
+  <b>KLEE 悬浮小窗</b>
+  <span class="spacer"></span>
+  <button class="mini-open" id="openMain" type="button">打开主界面</button>
+</div>
+<div class="speed" id="speed">0.00 MB/s</div>
+<div class="meta" id="meta">活动 0 · 已下 0 B</div>
+<div class="cur" id="cur">暂无进行中的任务</div>
+<div class="bar"><i id="fill"></i></div>
+<div class="btns">
+  <button class="act" id="pauseAll" type="button">暂停全部</button>
+  <button class="act primary" id="resumeAll" type="button">继续全部</button>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+function fmtSize(n) {
+  n = Number(n) || 0;
+  if (n < 1024) return n + ' B';
+  const u = ['KB', 'MB', 'GB', 'TB'];
+  let i = -1;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return n.toFixed(n >= 100 ? 0 : 1) + ' ' + u[i];
+}
+async function refresh() {
+  try {
+    const s = await (await fetch('/api/state')).json();
+    const st = s.stats || {};
+    $('speed').textContent = (st.speed || 0).toFixed(2) + ' MB/s';
+    $('meta').textContent = '活动 ' + (st.active || 0) + ' · 已下 ' + fmtSize(st.done_bytes || 0);
+    const cur = (s.tasks || []).find((t) => t.status === 'downloading' || t.status === 'signing');
+    $('cur').textContent = cur ? cur.name : '暂无进行中的任务';
+    $('fill').style.width = (cur ? Math.round((cur.progress || 0) * 100) : 0) + '%';
+  } catch (_) {}
+}
+refresh();
+setInterval(refresh, 700);
+async function act(p) {
+  try { await fetch(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); }
+  catch (_) {}
+  refresh();
+}
+$('pauseAll').onclick = () => act('/api/pause-all');
+$('resumeAll').onclick = () => act('/api/resume-all');
+$('openMain').onclick = () => act('/api/win/show');
+</script>
+</body>
+</html>

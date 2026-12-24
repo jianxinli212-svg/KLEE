@@ -7,11 +7,14 @@
 """
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import os
 import queue
 import re
+import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -56,6 +59,21 @@ DEFAULT_SETTINGS = {
     "notify_done": True,      # Windows tray notification when a task finishes
     "autostart": False,       # start silently in tray with Windows
     "auto_check_update": True, # check GitHub Release for a new version periodically
+    # v1.8 reliability / automation
+    "min_free_gb": 2.0,       # pause queue when destination free space drops below this
+    "speed_limit_mb": 0,      # 0 = unlimited global cap (MB/s)
+    "limit_start_hour": -1,   # -1 = disabled; scheduled window start hour (0-23)
+    "limit_end_hour": 6,      # scheduled window end hour (exclusive, wraps past midnight)
+    "limit_mb": 20,           # cap inside the scheduled window (MB/s)
+    "max_task_hours": 0,      # 0 = disabled; pause a task running longer than this
+    "auto_organize": False,   # move finished files into type subfolders
+    "auto_unzip": False,      # extract finished .zip into a sibling folder
+    "hash_on_done": False,    # compute SHA-256 after a task finishes and store in history
+    "milestone_notify": False,# toast at 50% / 90% progress
+    "dedup_check": True,      # check history / destination for duplicate downloads
+    "short_first": False,     # schedule smaller queued tasks first
+    "ui_scale": 100,          # 100 / 115 / 130 percent
+    "context_menu": False,    # HKCU "用 KLEE 下载" shell verb for links/files
 }
 
 def _play_done_sound() -> bool:
@@ -76,6 +94,88 @@ def _play_done_sound() -> bool:
 AUTO_RETRY_MAX = 3
 AUTO_RETRY_DELAY = 15        # seconds between auto retries
 STALL_TIMEOUT = 90           # no-progress seconds while downloading -> error
+KEEPALIVE_SEC = 180          # re-sign idle live slots before auth_key expires
+SLOT_TTL_SEC = 900           # refresh a slot whose signed URL is older than this
+LOW_SPEED_MB = 6             # used together with stall check
+COOLDOWN_SEC = 12            # global backoff when the CDN rejects many requests
+
+
+def disk_free_bytes(path):
+    """Free bytes on the volume holding `path` (falls back to DATA_DIR)."""
+    try:
+        d = path if os.path.isdir(path) else (os.path.dirname(path) or DATA_DIR)
+        if not os.path.isdir(d):
+            d = DATA_DIR
+        return shutil.disk_usage(d).free
+    except Exception:
+        return 0
+
+
+def apply_context_menu(enable: bool) -> bool:
+    """Add/remove HKCU\\Software\\Classes\\*\\shell\\KLEE so a file or text can be sent to KLEE."""
+    try:
+        import winreg
+        base = r"Software\Classes\*\shell\KLEE"
+        exe = sys.executable if getattr(sys, "frozen", False) else os.path.join(APP_DIR, "app.py")
+        if getattr(sys, "frozen", False):
+            cmd = '"%s" "%%1"' % exe
+        else:
+            cmd = '"%s" "%s" "%%1"' % (sys.executable, exe)
+        if enable:
+            k = winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + r"\command")
+            try:
+                winreg.SetValueEx(k, None, 0, winreg.REG_SZ, cmd)
+                winreg.SetValueEx(k, "DelegateExecute", 0, winreg.REG_SZ, "")
+            finally:
+                winreg.CloseKey(k)
+            k2 = winreg.CreateKey(winreg.HKEY_CURRENT_USER, base)
+            try:
+                winreg.SetValueEx(k2, None, 0, winreg.REG_SZ, "用 KLEE 下载")
+                winreg.SetValueEx(k2, "Icon", 0, winreg.REG_SZ, exe)
+            finally:
+                winreg.CloseKey(k2)
+        else:
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, base + r"\command")
+            except FileNotFoundError:
+                pass
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, base)
+            except FileNotFoundError:
+                pass
+        return True
+    except Exception:
+        return False
+
+
+def _file_kind(name: str) -> str:
+    ext = os.path.splitext(name or "")[1].lower()
+    if ext in (".mp4", ".mkv", ".avi", ".mov", ".flv", ".webm", ".ts", ".m2ts", ".rmvb", ".wmv"):
+        return "视频"
+    if ext in (".zip", ".7z", ".rar", ".tar", ".gz", ".iso"):
+        return "压缩包"
+    if ext in (".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg"):
+        return "音频"
+    if ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic"):
+        return "图片"
+    if ext in (".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".epub"):
+        return "文档"
+    return "其他"
+
+
+def _extract_zip_safe(path: str) -> str:
+    """Extract a finished .zip next to itself with zip-slip protection."""
+    import zipfile
+    out = os.path.splitext(path)[0]
+    os.makedirs(out, exist_ok=True)
+    root = os.path.realpath(out)
+    with zipfile.ZipFile(path) as z:
+        for info in z.infolist():
+            target = os.path.realpath(os.path.join(root, info.filename))
+            if not (target == root or target.startswith(root + os.sep)):
+                raise RuntimeError("zip path escapes target directory")
+        z.extractall(out)
+    return out
 
 
 def apply_autostart(enable: bool) -> bool:
@@ -279,7 +379,20 @@ def _safe_seg(seg: str) -> str:
 
 def safe_relpath(relpath: str) -> str:
     parts = [p for p in (relpath or "").replace("\\", "/").split("/") if p and p not in (".", "..")]
-    return "/".join(_safe_seg(p) for p in parts) or "unnamed"
+    segs = [_safe_seg(p) for p in parts] or ["unnamed"]
+    # Windows MAX_PATH protection: cap each segment and total relative length
+    out = []
+    total = 0
+    for i, s in enumerate(segs):
+        max_len = 150 if i == len(segs) - 1 else 80
+        if len(s) > max_len:
+            h = hashlib.sha1(s.encode("utf-8", "replace")).hexdigest()[:6]
+            s = s[:max_len - 7] + "_" + h
+        if total + len(s) > 220:
+            s = s[:max(1, 220 - total)]
+        out.append(s)
+        total += len(s) + 1
+    return "/".join(out)
 
 
 def fetch_range(url: str, start: int, end: int, holder: dict, timeout: int = 150):
@@ -366,6 +479,12 @@ class DownloadTask:
         self._last_progress_t = time.time()
         self.auto_retry_n = int(spec.get("auto_retry_n") or 0)
         self.error_at = 0.0
+        self.priority = int(spec.get("priority") or 0)   # 1 = pinned by user
+        self.created_at = float(spec.get("created_at") or time.time())
+        self.sha256 = spec.get("sha256") or ""
+        self._sanitized = False
+        self._milestones = set()
+        self._last_keepalive = 0.0
 
     # ---- persistence
     def to_spec(self):
@@ -376,6 +495,8 @@ class DownloadTask:
             "size": self.size, "dest_dir": self.dest_dir, "status": self.status,
             "error": self.error, "auto_retry_n": self.auto_retry_n,
             "active_secs": round(self.active_secs, 1),
+            "priority": self.priority, "created_at": self.created_at,
+            "sha256": self.sha256,
         }
 
     def save_state(self):
@@ -390,6 +511,58 @@ class DownloadTask:
         except Exception:
             pass
 
+    # ---- startup consistency
+    def _sanitize_done(self):
+        """Drop done chunks whose on-disk region is empty (crash/power-loss guard)."""
+        if self._sanitized or self.size <= 0 or not os.path.isfile(self.path):
+            self._sanitized = True
+            return
+        self._sanitized = True
+        if os.path.getsize(self.path) != self.size:
+            return
+        bad = []
+        with open(self.path, "rb") as f:
+            for idx in sorted(self.done):
+                start = idx * self.chunk
+                span = min(self.chunk, self.size - start)
+                if span <= 0 or start >= self.size:
+                    bad.append(idx)
+                    continue
+                probes = (start, start + span // 2, start + span - min(4096, span))
+                empty = True
+                for p in probes:
+                    f.seek(p)
+                    if any(f.read(min(4096, span))):
+                        empty = False
+                        break
+                if empty:
+                    bad.append(idx)
+        if bad:
+            self.done.difference_update(bad)
+            self.save_state()
+
+    def _migrate_path(self):
+        """Cross-path resume: if the recorded target vanished, match by relpath + size."""
+        if os.path.isfile(self.path) and os.path.getsize(self.path) == self.size:
+            return
+        cand = os.path.join(self.dest_dir, *safe_relpath(self.relpath).split("/"))
+        if cand != self.path and os.path.isfile(cand) and os.path.getsize(cand) == self.size:
+            self.path = cand
+            return
+        root = self.dest_dir
+        if not os.path.isdir(root):
+            return
+        tail = safe_relpath(self.relpath).split("/")[-1]
+        for dirpath, _, fns in os.walk(root):
+            if tail in fns:
+                p = os.path.join(dirpath, tail)
+                try:
+                    if os.path.getsize(p) == self.size:
+                        self.path = p
+                        return
+                except OSError:
+                    pass
+
     # ---- lifecycle
     def start(self):
         if self.status in ("downloading", "signing", "verifying"):
@@ -397,6 +570,14 @@ class DownloadTask:
         if self.status == "done":
             return
         self.error = ""
+        min_gb = float(self.mgr.settings.get("min_free_gb") or 0)
+        if min_gb > 0 and disk_free_bytes(self.dest_dir) < min_gb * 1073741824 + max(0, self.size - self.bytes_done):
+            self.status = "paused"
+            self.error = "磁盘剩余空间不足，已暂停（可在设置调整阈值）"
+            self.mgr.save_tasks()
+            return
+        self._migrate_path()
+        self._sanitize_done()
         # fresh stop event for THIS run: threads from an earlier run hold their own
         # reference, so a quick pause->resume can't revive them
         self.stop_flag = threading.Event()
@@ -523,7 +704,76 @@ class DownloadTask:
         self.speed = 0.0
         self.error = ""
         self.save_state()
+        threading.Thread(target=self._post_finish, daemon=True).start()
         self.mgr.on_task_finished(self)
+
+    def _post_finish(self):
+        """Optional post-completion actions, off the UI and worker path."""
+        try:
+            if self.mgr.settings.get("auto_organize"):
+                kind = _file_kind(self.name)
+                dest = os.path.join(self.dest_dir, kind)
+                os.makedirs(dest, exist_ok=True)
+                target = os.path.join(dest, os.path.basename(self.path))
+                if os.path.normcase(os.path.abspath(target)) != os.path.normcase(os.path.abspath(self.path)):
+                    if not os.path.exists(target):
+                        shutil.move(self.path, target)
+                        self.path = target
+            if self.mgr.settings.get("auto_unzip") and self.path.lower().endswith(".zip"):
+                _extract_zip_safe(self.path)
+            if self.mgr.settings.get("hash_on_done") and os.path.isfile(self.path):
+                h = hashlib.sha256()
+                with open(self.path, "rb") as f:
+                    while True:
+                        b = f.read(1048576)
+                        if not b:
+                            break
+                        h.update(b)
+                self.sha256 = h.hexdigest()
+                with self.mgr._lock:
+                    for item in self.mgr.history:
+                        if item.get("path") == self.path:
+                            item["sha256"] = self.sha256
+                    self.mgr._save_history()
+        except Exception as e:
+            self.error = "完成后处理失败：%s" % str(e)[:120]
+        finally:
+            try:
+                self.mgr.save_tasks()
+            except Exception:
+                pass
+
+    def keepalive(self, now):
+        """Re-sign slots that are getting old, so a long download never hits expired auth_key."""
+        if self.status != "downloading" or now - self._last_keepalive < KEEPALIVE_SEC:
+            return
+        with self.slot_lock:
+            stale = [i for i, s in enumerate(self.slots)
+                     if now - (s.get("at") or 0) > SLOT_TTL_SEC or (s.get("errs") or 0) >= 8]
+        if not stale:
+            self._last_keepalive = now
+            return
+        for i in stale:
+            self._refresh_slot(i)
+        self._last_keepalive = now
+
+    def export_links(self, fmt="aria2"):
+        """Export the currently signed CDN links + required headers."""
+        with self.slot_lock:
+            urls = [s["url"] for s in self.slots if s.get("url")]
+        if not urls:
+            raise RuntimeError("直链尚未签发完成，请等任务开始下载后再导出")
+        hdrs = ['--header="User-Agent: %s"' % UA,
+                '--header="Referer: https://pan.quark.cn/"']
+        if fmt == "urls":
+            return "\n".join(urls)
+        if fmt == "curl":
+            return "curl -L -C - %s \"%s\"" % (
+                " ".join('-H "%s"' % x[9:-1] for x in hdrs), urls[0])
+        lines = ["# KLEE 直链导出 · %s (%s)" % (self.name, self.size)]
+        for u in urls:
+            lines.append(" ".join(["aria2c", "-x16", "-s16", "-k2M"] + hdrs + ['"%s"' % u]))
+        return "\n".join(lines)
 
     def _fail(self, msg):
         if self.stop_flag.is_set() or self.status == "canceled":
@@ -708,7 +958,15 @@ class DownloadTask:
                         break
                     url = s["url"]
                     try:
+                        t0 = time.monotonic()
                         data = fetch_range(url, start, end, holder)
+                        self.mgr.pace(len(data))
+                        dt = max(0.001, time.monotonic() - t0)
+                        rate = len(data) / dt
+                        with self.slot_lock:
+                            old = s.get("ewma") or rate
+                            s["ewma"] = old * 0.7 + rate * 0.3
+                            s["errs"] = max(0, int(s.get("errs") or 0) - 1)
                         if fd is None:
                             fd = os.open(self.path, os.O_RDWR | getattr(os, "O_BINARY", 0))
                         os.lseek(fd, start, 0)
@@ -724,7 +982,11 @@ class DownloadTask:
                     except Exception:
                         if stop.is_set():
                             break
+                        with self.slot_lock:
+                            s["errs"] = int(s.get("errs") or 0) + 2
+                            s["ewma"] = (s.get("ewma") or 1000000) * 0.5
                         self._refresh_slot(slot_idx)
+                        self.mgr.report_slot_error()
                         time.sleep(min(0.4 + attempt * 0.6, 5.0))
                 if ok:
                     with self.lock:
@@ -733,6 +995,12 @@ class DownloadTask:
                         self.bytes_done += expect
                         self._save_counter += 1
                         need_save = self._save_counter % 20 == 0
+                        if self.mgr.settings.get("milestone_notify"):
+                            pct = self.bytes_done / max(1, self.size)
+                            for m in (0.5, 0.9):
+                                if pct >= m and m not in self._milestones:
+                                    self._milestones.add(m)
+                                    self.mgr.on_milestone(self.name, int(m * 100))
                     if need_save:
                         self.save_state()
                 else:
@@ -779,7 +1047,8 @@ class DownloadTask:
             "eta": round(max(0.0, (self.size - bdone) / self.speed), 1) if (self.speed > 0 and bdone < self.size) else 0,
             "links": len(self.slots), "nslots": self.n_slots,
             "conn_per_slot": self.conn_per_slot, "chunk_mb": self.chunk // (1024 * 1024),
-            "path": self.path, "shards": shards,
+            "path": self.path, "shards": shards, "sha256": self.sha256,
+            "priority": self.priority,
             "auto_retry_n": self.auto_retry_n,
         }
 
@@ -821,9 +1090,20 @@ class Manager:
         self._power_action = ""
         self._power_armed = False
         self._lock = threading.RLock()
+        self.on_milestone = None   # injected by server: toast at 50% / 90%
+        self._pace_lock = threading.Lock()
+        self._pace_tokens = 0.0
+        self._pace_last = time.monotonic()
+        self._err_times = []
+        self._err_lock = threading.Lock()
+        self._cooldown_until = 0.0
+        self._net_ok = True
+        self._last_net_check = 0.0
         self._load_tasks()
         if self.settings.get("autostart"):
             apply_autostart(True)   # keep the registry path in sync after an exe move
+        if self.settings.get("context_menu"):
+            apply_context_menu(True)
         threading.Thread(target=self._ticker, daemon=True).start()
         threading.Thread(target=self._clip_watcher, daemon=True).start()
 
@@ -867,6 +1147,25 @@ class Manager:
             apply_autostart(self.settings["autostart"])
         if "auto_check_update" in patch:
             self.settings["auto_check_update"] = bool(patch["auto_check_update"])
+        for fk in ("min_free_gb", "speed_limit_mb", "limit_mb", "max_task_hours"):
+            if fk in patch:
+                try:
+                    self.settings[fk] = max(0.0, float(patch[fk]))
+                except Exception:
+                    pass
+        for ik in ("limit_start_hour", "limit_end_hour", "ui_scale"):
+            if ik in patch:
+                try:
+                    self.settings[ik] = int(patch[ik])
+                except Exception:
+                    pass
+        for bk in ("auto_organize", "auto_unzip", "hash_on_done", "milestone_notify",
+                   "dedup_check", "short_first"):
+            if bk in patch:
+                self.settings[bk] = bool(patch[bk])
+        if "context_menu" in patch:
+            self.settings["context_menu"] = bool(patch["context_menu"])
+            apply_context_menu(self.settings["context_menu"])
         if "after_all" in patch:
             act = str(patch["after_all"])
             self.settings["after_all"] = act if act in ("none", "sleep", "shutdown") else "none"
@@ -878,6 +1177,153 @@ class Manager:
         except Exception:
             pass
         return self.settings
+
+    # ---- pacing, backoff and diagnostics
+    def current_speed_cap(self):
+        """Effective global speed cap in bytes/s (0 = unlimited)."""
+        try:
+            st = int(self.settings.get("limit_start_hour", -1))
+            en = int(self.settings.get("limit_end_hour", 6))
+            if 0 <= st <= 23 and 0 <= en <= 23:
+                h = time.localtime().tm_hour
+                in_win = (st <= h < en) if st < en else (h >= st or h < en)
+                if in_win:
+                    v = float(self.settings.get("limit_mb") or 0)
+                    if v > 0:
+                        return v * 1048576
+            v = float(self.settings.get("speed_limit_mb") or 0)
+            return v * 1048576 if v > 0 else 0
+        except Exception:
+            return 0
+
+    def pace(self, nbytes):
+        """Global token-bucket pacing shared by all workers."""
+        cap = self.current_speed_cap()
+        if cap <= 0 or nbytes <= 0:
+            return
+        now = time.monotonic()
+        with self._pace_lock:
+            tokens = min(cap * 2.0, self._pace_tokens + cap * (now - self._pace_last))
+            if tokens >= nbytes:
+                self._pace_tokens = tokens - nbytes
+                self._pace_last = now
+                return
+            wait = (nbytes - tokens) / cap
+            self._pace_tokens = 0.0
+            self._pace_last = now + wait
+        if wait > 0:
+            time.sleep(min(wait, 5.0))
+
+    def report_slot_error(self):
+        """If CDN rejections spike, cool down new scheduling briefly."""
+        now = time.time()
+        with self._err_lock:
+            self._err_times = [t for t in self._err_times if now - t < 20]
+            self._err_times.append(now)
+            if len(self._err_times) >= 24:
+                self._cooldown_until = max(self._cooldown_until, now + COOLDOWN_SEC)
+                self._err_times = []
+
+    def _check_network(self, now):
+        """Quick reachability probe so a waking laptop recovers without waiting 90s."""
+        if now - self._last_net_check < 10:
+            return self._net_ok
+        self._last_net_check = now
+        ok = False
+        try:
+            s = socket.create_connection(("drive-pc.quark.cn", 443), timeout=2)
+            s.close()
+            ok = True
+        except Exception:
+            pass
+        was = self._net_ok
+        self._net_ok = ok
+        return ok and not was
+
+    def export_settings(self):
+        s = dict(self.settings)
+        return json.dumps(s, ensure_ascii=False, indent=1)
+
+    def import_settings(self, raw: str):
+        obj = json.loads(raw)
+        if not isinstance(obj, dict):
+            raise ValueError("设置文件格式不对")
+        allowed = set(DEFAULT_SETTINGS)
+        self.update_settings({k: v for k, v in obj.items() if k in allowed})
+        return self.settings
+
+    def self_test(self, pwd_id="", passcode=""):
+        """Layered diagnostics: signing / Range / disk write, without copying third-party code."""
+        out = []
+        # 1) network
+        try:
+            t0 = time.time()
+            s = socket.create_connection(("drive-pc.quark.cn", 443), timeout=4)
+            s.close()
+            out.append({"step": "网络与 TLS 连通", "ok": True, "ms": int((time.time() - t0) * 1000)})
+        except Exception as e:
+            out.append({"step": "网络与 TLS 连通", "ok": False, "error": str(e)[:120]})
+            return out
+        # 2) signing (use an active task, or caller-supplied share)
+        probe = None
+        for t in self.tasks.values():
+            if t.status in ("downloading", "signing", "queued", "paused", "error"):
+                probe = t
+                break
+        url = ""
+        try:
+            t0 = time.time()
+            if probe is not None:
+                url = probe._sign_one()
+            elif pwd_id:
+                s = self.session_for(pwd_id, passcode or "")
+                tree, _ = build_tree(pwd_id, s["stoken"])
+                def _first_file(node):
+                    if not _is_dir(node):
+                        return node
+                    for c in (node.get("children") or []):
+                        r = _first_file(c)
+                        if r:
+                            return r
+                    return None
+                f = _first_file(tree)
+                if not f:
+                    raise RuntimeError("分享里没有文件")
+                tok = find_fid_token(pwd_id, s["stoken"], f.get("pdir_fid") or "", f["fid"])
+                url = quark_sign(pwd_id, s["stoken"], f["fid"], tok)
+            else:
+                out.append({"step": "签发直链", "ok": None, "error": "没有活动任务，可先粘贴链接解析"})
+            if url:
+                out.append({"step": "签发直链", "ok": True, "ms": int((time.time() - t0) * 1000)})
+        except Exception as e:
+            out.append({"step": "签发直链", "ok": False, "error": str(e)[:140]})
+        # 3) Range request
+        if url:
+            try:
+                t0 = time.time()
+                holder = {"conn": None, "url": None}
+                try:
+                    data = fetch_range(url, 0, min(65535, 1023), holder)
+                    out.append({"step": "CDN Range 分片", "ok": len(data) > 0,
+                                "ms": int((time.time() - t0) * 1000), "bytes": len(data)})
+                finally:
+                    if holder.get("conn"):
+                        holder["conn"].close()
+            except Exception as e:
+                out.append({"step": "CDN Range 分片", "ok": False, "error": str(e)[:140]})
+        # 4) disk
+        try:
+            t0 = time.time()
+            p = os.path.join(DATA_DIR, ".selftest.tmp")
+            with open(p, "wb") as f:
+                f.write(b"KLEE" * 4096)
+                f.flush()
+            os.remove(p)
+            out.append({"step": "目标盘写入", "ok": True, "ms": int((time.time() - t0) * 1000),
+                        "free_gb": round(disk_free_bytes(self.settings["dest_dir"]) / 1073741824, 1)})
+        except Exception as e:
+            out.append({"step": "目标盘写入", "ok": False, "error": str(e)[:140]})
+        return out
 
     # ---- tasks persistence
     def _load_tasks(self):
@@ -900,6 +1346,7 @@ class Manager:
                 if sp.get("status") in ("downloading", "signing", "queued", "verifying"):
                     sp["status"] = "queued"
                 t = DownloadTask(self, sp)
+                t._migrate_path()
                 self.tasks[t.id] = t
                 self.order.append(t.id)
             except Exception:
@@ -994,7 +1441,7 @@ class Manager:
                       "name": h["name"], "size": h["size"],
                       "relpath": h.get("relpath") or h["name"]}]
             ids = self.create_tasks(h["pwd_id"], h.get("passcode") or "", items,
-                                    h.get("dest_dir") or "")
+                                    h.get("dest_dir") or "", allow_dup=True)
             return {"created": ids}
         except Exception as e:
             return {"created": [], "error": str(e)[:160]}
@@ -1020,7 +1467,7 @@ class Manager:
         }
 
     # ---- task creation
-    def create_tasks(self, pwd_id: str, passcode: str, items: list, dest_dir: str = ""):
+    def create_tasks(self, pwd_id: str, passcode: str, items: list, dest_dir: str = "", allow_dup: bool = False):
         s = self.session_for(pwd_id, passcode or "")
         stoken = s["stoken"]
         dest = (dest_dir or "").strip() or self.settings["dest_dir"]
@@ -1070,10 +1517,28 @@ class Manager:
                 if dup:
                     continue
                 t = DownloadTask(self, spec)
+                # same-name protection: never overwrite a different existing file
+                if os.path.exists(t.path) and t.size > 0 and os.path.getsize(t.path) != t.size:
+                    stem, ext = os.path.splitext(t.path)
+                    n = 1
+                    while True:
+                        alt = "%s (%d)%s" % (stem, n, ext)
+                        if not os.path.exists(alt):
+                            t.path = alt
+                            break
+                        n += 1
+                        if n > 99:
+                            break
                 if os.path.exists(t.path) and os.path.getsize(t.path) == t.size and t.size > 0:
                     t.done = set(range(t.nchunk))
                     t.bytes_done = t.size
                     t.status = "done"
+                # duplicate download warning by name + size against history
+                if not allow_dup and self.settings.get("dedup_check", True):
+                    dup_hist = any(h.get("name") == t.name and h.get("size") == t.size
+                                   for h in self.history)
+                    if dup_hist:
+                        continue
                 self.tasks[t.id] = t
                 self.order.append(t.id)
                 created.append(t.id)
@@ -1091,10 +1556,16 @@ class Manager:
         return sum(1 for t in self.tasks.values() if t.status in ("downloading", "signing"))
 
     def schedule(self):
+        if time.time() < self._cooldown_until:
+            return
         with self._lock:
             active = self._active_count()
             limit = int(self.settings.get("max_concurrent", 2))
-            for tid in self.order:
+            ids = list(self.order)
+            if self.settings.get("short_first"):
+                ids.sort(key=lambda i: (-(self.tasks[i].priority if i in self.tasks else 0),
+                                        self.tasks[i].size if i in self.tasks else 0))
+            for tid in ids:
                 if active >= limit:
                     break
                 t = self.tasks.get(tid)
@@ -1227,6 +1698,14 @@ class Manager:
                 if tid in self.order:
                     self.order.remove(tid)
             self.save_tasks()
+        elif action == "top":
+            t.priority = 1
+            with self._lock:
+                if tid in self.order:
+                    self.order.remove(tid)
+                    self.order.insert(0, tid)
+            self.save_tasks()
+            self.schedule()
         elif action == "retry":
             t.status = "queued"
             t.error = ""
@@ -1268,8 +1747,24 @@ class Manager:
         while True:
             time.sleep(0.5)
             now = time.time()
+            if now >= self._cooldown_until and self._cooldown_until:
+                self._cooldown_until = 0.0
+                self.schedule()
+            min_gb = float(self.settings.get("min_free_gb") or 0)
+            low_disk = min_gb > 0 and disk_free_bytes(self.settings["dest_dir"]) < min_gb * 1073741824
             for t in list(self.tasks.values()):
+                if low_disk and t.status in ("downloading", "signing", "queued"):
+                    t.pause()
+                    t.error = "磁盘剩余空间低于 %.1f GB，已暂停" % min_gb
+                    continue
+                max_h = float(self.settings.get("max_task_hours") or 0)
+                if max_h > 0 and t.status in ("downloading", "signing") and \
+                        t.active_secs + (now - t.run_since if t.run_since else 0) > max_h * 3600:
+                    t.pause()
+                    t.error = "超过单任务时长上限 %.1f 小时，已暂停" % max_h
+                    continue
                 if t.status in ("downloading", "signing"):
+                    t.keepalive(now)
                     dt = now - t._last_t
                     if dt > 0:
                         delta = t.bytes_done - t._last_b
@@ -1290,7 +1785,14 @@ class Manager:
                             t.slow_since = 0.0
                     if t.status in ("downloading", "signing") and \
                             (now - getattr(t, "_last_progress_t", now)) > STALL_TIMEOUT:
-                        t._fail("下载停滞：%d 秒无进度" % STALL_TIMEOUT)
+                        if self._check_network(now) and t.status in ("downloading", "signing"):
+                            # network just came back -> re-sign slots instead of failing the task
+                            for i in range(len(t.slots)):
+                                t._refresh_slot(i)
+                            t._last_progress_t = now
+                            t.slow_since = 0.0
+                        else:
+                            t._fail("下载停滞：%d 秒无进度" % STALL_TIMEOUT)
                 elif t.status == "verifying":
                     t.speed = 0.0
                 elif t.status in ("paused", "done", "error"):
@@ -1367,6 +1869,8 @@ class Manager:
             "pending": pending,
             "power": ({"action": self._power_action, "left": max(0, int(self._power_at - time.time()))}
                       if self._power_at else None),
+            "engine": {"speed_cap": self.current_speed_cap() // 1048576,
+                       "cooldown": max(0, int(self._cooldown_until - time.time()))},
         }
 
     def quick_add(self, text: str):

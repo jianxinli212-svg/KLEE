@@ -25,7 +25,7 @@ EDGE_CANDIDATES = [
 ]
 
 
-def open_window(url: str):
+def open_window(url: str, size=None):
     """Launch a frameless Edge app window pointing at the local UI."""
     edge = None
     for p in EDGE_CANDIDATES:
@@ -38,7 +38,8 @@ def open_window(url: str):
     os.makedirs(profile, exist_ok=True)
     try:
         subprocess.Popen(
-            [edge, "--app=" + url, "--window-size=1480,940", "--user-data-dir=" + profile,
+            [edge, "--app=" + url,
+             "--window-size=%d,%d" % (size or (1480, 940)), "--user-data-dir=" + profile,
              "--no-first-run", "--disable-features=Translate,msEdgeSplitScreen",
              "--disable-background-mode"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -79,7 +80,15 @@ class Handler(BaseHTTPRequestHandler):
         MGR.last_seen = time.time()
         path = self.path.split("?")[0]
         if path == "/api/state":
-            return self._json(MGR.snapshot())
+            s = MGR.snapshot()
+            ms = getattr(MGR, "last_milestone", None)
+            if ms and time.time() - ms.get("ts", 0) < 20:
+                s["milestone"] = ms
+            return self._json(s)
+        if path == "/api/settings/export":
+            return self._json({"json": MGR.export_settings()})
+        if path == "/api/history/export":
+            return self._json({"json": json.dumps(MGR.history_list(), ensure_ascii=False, indent=1)})
         if path == "/api/settings":
             return self._json({"settings": MGR.settings})
         if path == "/api/ping":
@@ -90,8 +99,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(s)
         if path == "/api/history":
             return self._json({"items": MGR.history_list()})
-        if path == "/":
-            path = "/index.html"
+        if path in ("/", "/mini"):
+            path = "/mini.html" if path == "/mini" else "/index.html"
         fp = os.path.abspath(os.path.join(WEB_DIR, path.lstrip("/").replace("\\", "/")))
         if not (fp == WEB_DIR or fp.startswith(WEB_DIR + os.sep)) or not os.path.isfile(fp):
             return self._json({"error": "not found"}, 404)
@@ -122,6 +131,32 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"created": ids})
             if path == "/api/settings":
                 return self._json({"settings": MGR.update_settings(body)})
+            if path == "/api/settings/import":
+                return self._json({"settings": MGR.import_settings(body.get("json") or "")})
+            if path == "/api/self-test":
+                return self._json({"items": MGR.self_test(body.get("pwd_id") or "",
+                                                         body.get("passcode") or "")})
+            if path == "/api/export-links":
+                t = MGR.tasks.get(body.get("task_id") or "")
+                if not t:
+                    return self._json({"error": "任务不存在"}, 404)
+                return self._json({"ok": True,
+                                   "text": t.export_links(body.get("format") or "aria2")})
+            if path == "/api/pause-all":
+                n = 0
+                for t in list(MGR.tasks.values()):
+                    if t.status in ("downloading", "signing", "queued"):
+                        t.pause()
+                        n += 1
+                return self._json({"ok": True, "paused": n})
+            if path == "/api/resume-all":
+                n = 0
+                for t in list(MGR.tasks.values()):
+                    if t.status in ("paused", "error"):
+                        t.resume()
+                        n += 1
+                MGR.schedule()
+                return self._json({"ok": True, "resumed": n})
             if path == "/api/pick-folder":
                 p = winutil.pick_folder("选择下载目录", body.get("initial") or MGR.settings["dest_dir"])
                 return self._json({"path": p})
@@ -266,6 +301,12 @@ def make_server(port: int):
                                     "锵锵——%s 下载完成！点击打开所在文件夹" % (name or ""))
     MGR.on_notify = _notify_done
 
+    def _on_milestone(name, pct):
+        MGR.last_milestone = {"name": name, "pct": pct, "ts": time.time()}
+
+    MGR.on_milestone = _on_milestone
+    MGR.last_milestone = None
+
     def _reveal_last():
         """Balloon click -> select the finished file in Explorer (and show the window)."""
         p = getattr(MGR, "last_notify_path", "")
@@ -300,6 +341,7 @@ def make_server(port: int):
                                     threading.Thread(target=lambda: (time.sleep(0.5), os._exit(0)),
                                                      daemon=True).start()),
                    on_notify_click=_reveal_last,
+                   on_mini=lambda: open_window("http://127.0.0.1:%d/mini" % port, (360, 210)),
                    balloon_icon=os.path.join(BASE_DIR, "assets", "klee_done.ico"),
                    popup_image=os.path.join(BASE_DIR, "assets", "klee_done.png"))
     return httpd
