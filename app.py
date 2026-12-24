@@ -17,6 +17,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine  # noqa: E402
+import updater  # noqa: E402
 import server  # noqa: E402
 
 PREFERRED_PORT = 17890
@@ -46,6 +47,16 @@ def find_port(prefer=PREFERRED_PORT, tries=40):
 
 def main():
     threading.stack_size(256 * 1024)
+    # detached sibling launched by the updater: swap the binary after the parent exits
+    if "--apply-update" in sys.argv:
+        i = sys.argv.index("--apply-update")
+        state = sys.argv[i + 1] if i + 1 < len(sys.argv) else updater.STATE_PATH
+        try:
+            code = updater.apply_update(state)
+        except Exception:
+            code = 3
+        os._exit(code)
+    updater.cleanup_leftovers()
     use_browser = "--browser" in sys.argv
     no_open = "--no-open" in sys.argv
     exit_on_close = "--exit-on-close" in sys.argv

@@ -1,0 +1,309 @@
+# -*- coding: utf-8 -*-
+"""KLEE self-updater backed by GitHub Releases.
+
+Design notes (Windows PyInstaller onefile):
+- Check: GET api.github.com/repos/<REPO>/releases/latest, compare tag_name to VERSION.
+- Download: stream the KLEE.exe asset to <exe>.part, verify byte size + PE 'MZ' header,
+  then atomically promote to <exe>.new.
+- Apply: spawn a detached second copy of the SAME exe with `--apply-update <state.json>`.
+  The child waits for the parent PID to exit, moves the running exe aside to `.bak`,
+  replaces it with `.new`, relaunches the fresh exe and removes the state file.
+  No cmd.exe / PowerShell / external updater binary needed, so EDR stays quiet.
+"""
+import ctypes
+import json
+import os
+import re
+import shutil
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.dirname(os.path.abspath(__file__)), "KLEE")
+STATE_PATH = os.path.join(DATA_DIR, "update.json")
+
+VERSION = "1.7.0"
+REPO = "jianxinli212-svg/KLEE"
+LATEST_API = "https://api.github.com/repos/%s/releases/latest" % REPO
+ASSET_NAME = "KLEE.exe"
+UA = "KLEE-updater/%s" % VERSION
+
+CHECK_CACHE_SEC = 300
+DETACHED_FLAGS = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+
+STATE = {
+    "current": VERSION,
+    "checking": False,
+    "available": False,
+    "latest": "",
+    "tag": "",
+    "name": "",
+    "notes": "",
+    "release_url": "",
+    "asset_url": "",
+    "asset_size": 0,
+    "downloading": False,
+    "downloaded": 0,
+    "total": 0,
+    "progress": 0.0,
+    "restarting": False,
+    "error": "",
+    "last_check": 0.0,
+}
+_LOCK = threading.RLock()
+_CACHE = {"ts": 0.0, "result": None}
+_UNVERIFIED = False   # flipped once if this machine's MITM proxy breaks cert verification
+
+
+def version_tuple(s):
+    m = re.search(r"(\d+)\s*\.\s*(\d+)\s*\.\s*(\d+)", str(s or ""))
+    if not m:
+        return (0, 0, 0)
+    return tuple(int(x) for x in m.groups())
+
+
+def status():
+    with _LOCK:
+        return dict(STATE)
+
+
+def _ctx():
+    global _UNVERIFIED
+    if _UNVERIFIED:
+        return ssl._create_unverified_context()
+    return ssl.create_default_context()
+
+
+def _urlopen(req, timeout=20):
+    """Try strict TLS first; fall back once if a local corporate proxy presents an untrusted cert."""
+    global _UNVERIFIED
+    try:
+        return urllib.request.urlopen(req, timeout=timeout, context=_ctx())
+    except urllib.error.URLError as e:
+        if isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError) and not _UNVERIFIED:
+            _UNVERIFIED = True
+            return urllib.request.urlopen(req, timeout=timeout, context=_ctx())
+        raise
+
+
+def check_update(force=False, current=VERSION):
+    """Return the latest release info and whether it is newer than `current`."""
+    now = time.time()
+    with _LOCK:
+        STATE["current"] = current
+        if not force and _CACHE["result"] and now - _CACHE["ts"] < CHECK_CACHE_SEC:
+            cached = dict(_CACHE["result"])
+            cached["available"] = version_tuple(cached["latest"]) > version_tuple(current)
+            cached["current"] = current
+            cached["checking"] = False
+            with _LOCK:
+                STATE.update({k: cached[k] for k in ("current", "available")})
+            return dict(STATE)
+        STATE["checking"] = True
+        STATE["error"] = ""
+
+    try:
+        req = urllib.request.Request(LATEST_API, headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": UA,
+        })
+        with _urlopen(req, timeout=15) as r:
+            rel = json.loads(r.read().decode("utf-8", "replace"))
+        tag = str(rel.get("tag_name") or "")
+        mt = re.search(r"v?(\d+\.\d+\.\d+)", tag)
+        mn = re.search(r"v?(\d+\.\d+\.\d+)", str(rel.get("name") or ""))
+        latest = ("v" + (mt or mn).group(1)) if (mt or mn) else tag
+        asset_url, asset_size = "", 0
+        for a in (rel.get("assets") or []):
+            if a.get("name") == ASSET_NAME:
+                asset_url = a.get("browser_download_url") or ""
+                asset_size = int(a.get("size") or 0)
+                break
+        res = {
+            "tag": tag,
+            "latest": latest,
+            "name": str(rel.get("name") or tag),
+            "notes": str(rel.get("body") or "")[:1200],
+            "release_url": str(rel.get("html_url") or ""),
+            "asset_url": asset_url,
+            "asset_size": asset_size,
+            "available": version_tuple(latest) > version_tuple(current) and bool(asset_url),
+            "error": "",
+        }
+        with _LOCK:
+            _CACHE["ts"] = now
+            _CACHE["result"] = dict(res)
+            STATE.update(res)
+            STATE["checking"] = False
+            STATE["last_check"] = now
+    except Exception as e:
+        with _LOCK:
+            STATE["checking"] = False
+            STATE["error"] = "检查更新失败：%s" % e
+    return status()
+
+
+def _exe_path():
+    return os.path.abspath(sys.executable) if getattr(sys, "frozen", False) else ""
+
+
+def download_update(info=None, on_progress=None):
+    """Download the published KLEE.exe to <exe>.new with size and PE-header validation."""
+    info = info or check_update()
+    if not info.get("available"):
+        raise RuntimeError("已经是最新版本")
+    url = info.get("asset_url") or ""
+    if not url:
+        raise RuntimeError("Release 缺少 KLEE.exe 资产")
+    exe = _exe_path()
+    if not exe:
+        raise RuntimeError("源码运行不支持自动替换，请手动更新源码")
+    dest, part = exe + ".new", exe + ".part"
+    expected = int(info.get("asset_size") or 0)
+    for p in (part, dest):
+        try:
+            if os.path.exists(p):
+                os.remove(p)
+        except Exception:
+            pass
+    with _LOCK:
+        STATE.update({"downloading": True, "downloaded": 0, "total": expected,
+                      "progress": 0.0, "error": ""})
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with _urlopen(req, timeout=120) as r, open(part, "wb") as f:
+            got = 0
+            total = int(r.headers.get("Content-Length") or expected or 0)
+            while True:
+                chunk = r.read(262144)
+                if not chunk:
+                    break
+                f.write(chunk)
+                got += len(chunk)
+                with _LOCK:
+                    STATE["downloaded"] = got
+                    STATE["total"] = total
+                    STATE["progress"] = (got / total) if total else 0.0
+                if on_progress:
+                    on_progress(got, total)
+        if expected and got != expected:
+            raise RuntimeError("下载大小不符（%d / %d）" % (got, expected))
+        with open(part, "rb") as f:
+            if f.read(2) != b"MZ":
+                raise RuntimeError("下载文件不是有效的 Windows 可执行文件")
+        os.replace(part, dest)
+        with _LOCK:
+            STATE["progress"] = 1.0
+        return dest
+    except Exception as e:
+        try:
+            if os.path.exists(part):
+                os.remove(part)
+        except Exception:
+            pass
+        with _LOCK:
+            STATE["error"] = "下载失败：%s" % e
+        raise
+    finally:
+        with _LOCK:
+            STATE["downloading"] = False
+
+
+def prepare_apply(new_path):
+    """Launch a detached sibling instance of this exe to swap the binary after we exit."""
+    exe = _exe_path()
+    if not exe or not os.path.isfile(new_path):
+        raise RuntimeError("无法启动更新程序")
+    os.makedirs(DATA_DIR, exist_ok=True)
+    payload = {"pid": os.getpid(), "exe": exe, "new": os.path.abspath(new_path), "ts": time.time()}
+    with open(STATE_PATH, "w", encoding="utf-8") as f:
+        json.dump(payload, f)
+    subprocess.Popen(
+        [exe, "--apply-update", STATE_PATH],
+        cwd=os.path.dirname(exe),
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=DETACHED_FLAGS, close_fds=True,
+    )
+    with _LOCK:
+        STATE["restarting"] = True
+    return True
+
+
+def _wait_pid(pid, timeout=30.0):
+    if os.name != "nt" or not pid:
+        return True
+    k = ctypes.windll.kernel32
+    k.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    k.WaitForSingleObject.restype = ctypes.c_uint32
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k.OpenProcess(0x00100000, False, int(pid))  # SYNCHRONIZE
+    if not h:
+        return True  # process already gone
+    try:
+        return k.WaitForSingleObject(h, int(timeout * 1000)) == 0
+    finally:
+        k.CloseHandle(h)
+
+
+def apply_update(state_path):
+    """Child-process entry point: wait for parent, swap exe, relaunch KLEE."""
+    with open(state_path, "r", encoding="utf-8") as f:
+        s = json.load(f)
+    exe, new, pid = s["exe"], s["new"], int(s.get("pid") or 0)
+    bak = exe + ".bak"
+    if os.path.isfile(new):
+        if not _wait_pid(pid, 30.0):
+            return 1  # parent still alive; leave .new for next boot
+        try:
+            if os.path.isfile(exe):
+                os.replace(exe, bak)
+            os.replace(new, exe)
+        except Exception:
+            if os.path.isfile(bak) and not os.path.isfile(exe):
+                try:
+                    os.replace(bak, exe)
+                except Exception:
+                    pass
+            return 2
+        try:
+            subprocess.Popen([exe], cwd=os.path.dirname(exe),
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL,
+                             creationflags=DETACHED_FLAGS, close_fds=True)
+        except Exception:
+            pass
+    try:
+        os.remove(state_path)
+    except Exception:
+        pass
+    return 0
+
+
+def cleanup_leftovers():
+    """Called on normal startup: remove stale download/apply artifacts."""
+    exe = _exe_path()
+    if exe:
+        for suffix in (".part", ".new"):
+            p = exe + suffix
+            try:
+                if os.path.isfile(p):
+                    os.remove(p)
+            except Exception:
+                pass
+        bak = exe + ".bak"
+        try:
+            if os.path.isfile(bak) and os.path.isfile(exe) and os.path.getmtime(exe) >= os.path.getmtime(bak):
+                os.remove(bak)
+        except Exception:
+            pass
+    try:
+        if os.path.isfile(STATE_PATH):
+            os.remove(STATE_PATH)
+    except Exception:
+        pass

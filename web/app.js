@@ -33,7 +33,10 @@ const els = {
   histClear: $('histClear'), histSearch: $('histSearch'), histList: $('histList'), histNote: $('histNote'),
   setVerify: $('setVerify'), setAutoRetry: $('setAutoRetry'), setNotify: $('setNotify'),
   testNotifyBtn: $('testNotifyBtn'), setAutostart: $('setAutostart'),
-  testSoundBtn: $('testSoundBtn'),
+  testSoundBtn: $('testSoundBtn'), setAutoUpdate: $('setAutoUpdate'),
+  updBadge: $('updBadge'), updText: $('updText'), checkUpdBtn: $('checkUpdBtn'),
+  installUpdBtn: $('installUpdBtn'), updBar: $('updBar'), updBarFill: $('updBarFill'),
+  updNotes: $('updNotes'),
   toast: $('toast'),
 };
 
@@ -793,6 +796,7 @@ async function openSettings() {
     els.setAutoRetry.checked = s.auto_retry !== false;
     els.setNotify.checked = s.notify_done !== false;
     els.setAutostart.checked = !!s.autostart;
+    els.setAutoUpdate.checked = s.auto_check_update !== false;
     els.setAfterAll.value = s.after_all || 'none';
     els.settingsMask.hidden = false;
     els.setDest.focus();
@@ -833,6 +837,7 @@ els.settingsSave.addEventListener('click', async () => {
     auto_retry: els.setAutoRetry.checked,
     notify_done: els.setNotify.checked,
     autostart: els.setAutostart.checked,
+    auto_check_update: els.setAutoUpdate.checked,
     after_all: els.setAfterAll.value,
   };
   try {
@@ -872,9 +877,79 @@ els.testNotifyBtn.addEventListener('click', async () => {
     const r = await fetch('/api/test-notify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     const j = await r.json();
     if (!j.ok) { toast('测试失败：托盘图标未就绪', 'err'); return; }
-    toast('已触发完成效果：右下角可莉系统通知 + 可莉语音', 'ok');
+    toast('已触发完成效果：右下角可莉完成卡片 + 可莉语音', 'ok');
   } catch (_) { toast('测试失败', 'err'); }
 });
+
+/* ---------- GitHub Release self-update ---------- */
+let updPollTimer = 0;
+function renderUpdateStatus(s) {
+  const busy = !!(s.checking || s.downloading || s.restarting);
+  els.updBadge.hidden = !(s.available && !s.restarting);
+  els.updBadge.textContent = s.latest ? ('新版本 ' + s.latest) : '新版本';
+  els.checkUpdBtn.disabled = busy;
+  els.installUpdBtn.hidden = !(s.available && s.can_install && !s.downloading && !s.restarting);
+  els.updBar.hidden = !s.downloading;
+  els.updBarFill.style.width = Math.round((s.progress || 0) * 100) + '%';
+  els.updNotes.hidden = !(s.available && s.notes);
+  if (s.available && s.notes) els.updNotes.textContent = s.notes;
+  const cur = 'v' + (s.current || '1.7.0');
+  if (s.restarting) els.updText.textContent = '新版已就绪，正在自动重启…';
+  else if (s.downloading) els.updText.textContent = '正在下载 ' + (s.latest || '新版本') + ' · ' + Math.round((s.progress || 0) * 100) + '%';
+  else if (s.available) els.updText.textContent = '发现新版本 ' + (s.latest || s.tag) + '（当前 ' + cur + '）';
+  else if (s.error) els.updText.textContent = s.error;
+  else els.updText.textContent = '当前 ' + cur + ' · 已是最新';
+  clearTimeout(updPollTimer);
+  if (s.downloading || s.restarting) updPollTimer = setTimeout(refreshUpdateStatus, 400);
+}
+async function refreshUpdateStatus() {
+  try {
+    const r = await fetch('/api/update/status');
+    renderUpdateStatus(await r.json());
+  } catch (_) {}
+}
+refreshUpdateStatus();
+setInterval(refreshUpdateStatus, 5000);
+
+els.updBadge.addEventListener('click', () => {
+  openSettings();
+  try { document.querySelector('.upd-box').scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
+});
+els.checkUpdBtn.addEventListener('click', async () => {
+  els.checkUpdBtn.disabled = true;
+  els.updText.textContent = '正在检查 GitHub Release…';
+  try {
+    const r = await fetch('/api/update/check', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"force":true}'
+    });
+    const s = await r.json();
+    renderUpdateStatus(s);
+    if (s.error) toast(s.error, 'err');
+    else if (s.available) toast('发现新版本 ' + s.latest + '，可点「立即更新」', 'ok');
+    else toast('当前已是最新版本', 'ok');
+  } catch (_) { toast('检查更新失败', 'err'); refreshUpdateStatus(); }
+});
+els.installUpdBtn.addEventListener('click', async () => {
+  els.installUpdBtn.disabled = true;
+  toast('正在下载新版本，完成后会自动重启…', 'ok');
+  try {
+    const r = await fetch('/api/update/install', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    });
+    const j = await r.json();
+    if (!j.ok) {
+      els.installUpdBtn.disabled = false;
+      toast(j.error || '更新失败', 'err');
+      refreshUpdateStatus();
+      return;
+    }
+    refreshUpdateStatus();
+  } catch (_) {
+    els.installUpdBtn.disabled = false;
+    toast('更新启动失败', 'err');
+  }
+});
+
 els.quitBtn.addEventListener('click', openQuitDialog);
 
 /* ---------- close dialog: 退出 KLEE 还是隐藏到托盘 ---------- */

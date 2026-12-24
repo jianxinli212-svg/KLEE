@@ -11,6 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import engine
+import updater
 import winutil
 import winframe
 
@@ -82,7 +83,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             return self._json({"settings": MGR.settings})
         if path == "/api/ping":
-            return self._json({"ok": True, "app": "KLEE"})
+            return self._json({"ok": True, "app": "KLEE", "version": updater.VERSION})
+        if path == "/api/update/status":
+            s = updater.status()
+            s["can_install"] = bool(getattr(sys, "frozen", False))
+            return self._json(s)
         if path == "/api/history":
             return self._json({"items": MGR.history_list()})
         if path == "/":
@@ -149,6 +154,31 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/history/redownload":
                 res = MGR.history_redownload(body.get("id") or "")
                 return self._json({"ok": bool(res.get("created")), **res})
+            if path == "/api/update/check":
+                return self._json(updater.check_update(force=bool(body.get("force"))))
+            if path == "/api/update/install":
+                if not getattr(sys, "frozen", False):
+                    return self._json({"ok": False, "error": "源码运行不支持自替换，请手动更新"})
+                if updater.STATE.get("restarting"):
+                    return self._json({"ok": True, "started": True})
+                info = updater.check_update(force=True)
+                if not info.get("available"):
+                    return self._json({"ok": False, "error": "已经是最新版本"})
+                def _do_update():
+                    try:
+                        new = updater.download_update(info)
+                        updater.prepare_apply(new)
+                        winframe.win_close()
+                        time.sleep(0.8)
+                    except Exception as e:
+                        try:
+                            updater.STATE["error"] = "更新失败：%s" % e
+                        except Exception:
+                            pass
+                        return
+                    os._exit(0)
+                threading.Thread(target=_do_update, daemon=True).start()
+                return self._json({"ok": True, "started": True})
             if path == "/api/test-sound":
                 return self._json({"ok": engine._play_done_sound()})
             if path == "/api/test-notify":
@@ -245,6 +275,18 @@ def make_server(port: int):
             except Exception:
                 pass
         winframe.win_show()
+
+    def _auto_update_loop():
+        time.sleep(8)
+        while True:
+            if MGR.settings.get("auto_check_update", True) and not updater.STATE.get("restarting"):
+                try:
+                    updater.check_update()
+                except Exception:
+                    pass
+            time.sleep(6 * 3600)
+
+    threading.Thread(target=_auto_update_loop, daemon=True).start()
 
     ThreadingHTTPServer.daemon_threads = True
     ThreadingHTTPServer.allow_reuse_address = True

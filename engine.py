@@ -55,6 +55,7 @@ DEFAULT_SETTINGS = {
     "auto_retry": True,       # auto re-queue errored tasks (up to 3 times)
     "notify_done": True,      # Windows tray notification when a task finishes
     "autostart": False,       # start silently in tray with Windows
+    "auto_check_update": True, # check GitHub Release for a new version periodically
 }
 
 def _play_done_sound() -> bool:
@@ -864,6 +865,8 @@ class Manager:
         if "autostart" in patch:
             self.settings["autostart"] = bool(patch["autostart"])
             apply_autostart(self.settings["autostart"])
+        if "auto_check_update" in patch:
+            self.settings["auto_check_update"] = bool(patch["auto_check_update"])
         if "after_all" in patch:
             act = str(patch["after_all"])
             self.settings["after_all"] = act if act in ("none", "sleep", "shutdown") else "none"
