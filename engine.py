@@ -24,6 +24,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
+import log
 import providers
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -88,6 +89,8 @@ DEFAULT_SETTINGS = {
     "remote_enabled": False,  # LAN mobile control listener (token required)
     "remote_token": "",       # auto-generated 32-hex token when enabling
     "sub_interval_h": 6,      # subscription scan interval in hours
+    # v1.10 reliability / polish
+    "watchdog": True,         # spawn a watchdog sibling that relaunches after a crash
 }
 
 def _play_done_sound() -> bool:
@@ -763,6 +766,8 @@ class DownloadTask:
         self.threads = []
         self.save_state()
         self.mgr.save_tasks()
+        log.event("task", "pause %s (%s) at %.1f%%"
+                  % (self.name[:60], self.pan, 100.0 * len(self.done) / max(1, self.nchunk)))
         # join the workers off the request path so the pause button reacts instantly
         threading.Thread(target=self._reap, args=(threads,), daemon=True).start()
 
@@ -816,6 +821,8 @@ class DownloadTask:
         self.speed = 0.0
         self.error = ""
         self.save_state()
+        log.event("task", "DONE %s (%d bytes, %.0fs)"
+                  % (self.name[:60], self.size, self.active_secs))
         threading.Thread(target=self._post_finish, daemon=True).start()
         self.mgr.on_task_finished(self)
 
@@ -913,6 +920,8 @@ class DownloadTask:
         self.error_at = time.time()
         self.speed = 0.0
         self.save_state()
+        log.error("task", "fail %s: %s (retry %d/3)"
+                  % (self.name[:60], self.error, self.auto_retry_n))
         self.mgr.on_task_error(self)
 
     def _verify_then_done(self):
@@ -1061,6 +1070,15 @@ class DownloadTask:
                 s["at"] = time.time()
             except Exception:
                 pass
+
+    def stream_url(self):
+        """A freshly signed single-use download URL for external streaming (remux player).
+        Reuses a live slot URL when possible; signs a new one otherwise. Never mutates state."""
+        with self.slot_lock:
+            for s in self.slots:
+                if s.get("url") and time.time() - s.get("at", 0) < SLOT_TTL_SEC:
+                    return s["url"]
+        return self._sign_one()
 
     # ---- workers
     def _worker(self, wid, stop=None, q=None):
@@ -1535,10 +1553,11 @@ class Manager:
             try:
                 req = urllib.request.Request(url, data=data,
                                              headers={"Content-Type": "application/json;charset=UTF-8",
-                                                      "User-Agent": "KLEE-webhook/1.9"})
+                                                      "User-Agent": "KLEE-webhook/1.10"})
                 urllib.request.urlopen(req, timeout=10).read()
-            except Exception:
-                pass
+                log.event("webhook", "%s -> %s ok" % (event, task.name[:50]))
+            except Exception as e:
+                log.error("webhook", "%s -> %s failed" % (event, task.name[:50]), exc=e)
         threading.Thread(target=_post, daemon=True).start()
 
     # ---- share subscriptions
@@ -2007,8 +2026,8 @@ class Manager:
             return ""
 
     def _clip_watcher(self):
-        """Poll clipboard for quark share links; feed them through quick_add()."""
-        pat = re.compile(r"pan\.quark\.cn/s/([0-9a-zA-Z]+)")
+        """Poll clipboard for quark / UC share links; feed them through quick_add()."""
+        pat = re.compile(r"(?:pan\.quark\.cn|drive\.uc\.cn|fast\.uc\.cn)/s/([0-9a-zA-Z]+)")
         while True:
             time.sleep(1.2)
             if not self.settings.get("clip_watch"):
@@ -2025,6 +2044,7 @@ class Manager:
             if getattr(self, "_clip_pwd", "") == pwd_id:
                 continue
             self._clip_pwd = pwd_id
+            log.event("clip", "clipboard share link detected -> quick_add (%s)" % txt[:80])
             self.quick_add(txt.strip())
             if time.time() - self.last_seen > 4 and self.on_quick:
                 try:
@@ -2110,6 +2130,12 @@ class Manager:
                 self.schedule()
             min_gb = float(self.settings.get("min_free_gb") or 0)
             low_disk = min_gb > 0 and disk_free_bytes(self.settings["dest_dir"]) < min_gb * 1073741824
+            if low_disk and not getattr(self, "_low_disk_logged", False):
+                self._low_disk_logged = True
+                log.error("disk", "free space below %.1f GB -> pausing queue (%.1f GB free)"
+                          % (min_gb, disk_free_bytes(self.settings["dest_dir"]) / 1073741824))
+            elif not low_disk:
+                self._low_disk_logged = False
             for t in list(self.tasks.values()):
                 if low_disk and t.status in ("downloading", "signing", "queued"):
                     t.pause()
@@ -2145,6 +2171,8 @@ class Manager:
                             (now - getattr(t, "_last_progress_t", now)) > STALL_TIMEOUT:
                         if self._check_network(now) and t.status in ("downloading", "signing"):
                             # network just came back -> re-sign slots instead of failing the task
+                            log.event("net", "network recovered -> re-sign %d slots for %s"
+                                      % (len(t.slots), t.name[:50]))
                             for i in range(len(t.slots)):
                                 t._refresh_slot(i)
                             t._last_progress_t = now

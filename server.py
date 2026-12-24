@@ -12,6 +12,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import engine
+import log
 import remote
 import updater
 import winutil
@@ -48,6 +49,20 @@ def open_window(url: str, size=None):
         return True
     except Exception:
         return False
+
+
+def _mark_clean_pid():
+    """Tell the watchdog sibling this shutdown is intentional (no relaunch)."""
+    try:
+        p = os.path.join(engine.DATA_DIR, "pid")
+        if os.path.isfile(p):
+            with open(p, "r", encoding="ascii") as f:
+                d = json.load(f)
+            d["clean"] = True
+            with open(p, "w", encoding="ascii") as f:
+                json.dump(d, f)
+    except Exception:
+        pass
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -152,6 +167,55 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pass
 
+    def _serve_remux(self, t):
+        """Stream an in-progress download as fragmented MP4 via ffmpeg remuxing the
+        live share URL. Works even when the file's moov atom sits at the tail and
+        the local copy is still full of holes, and sidesteps Hole-503 entirely."""
+        ffmpeg = engine._find_tool(("ffmpeg", "ffmpeg.exe"))
+        if not ffmpeg:
+            return self._json({"error": "未找到 ffmpeg，无法流式转码播放"}, 503)
+        try:
+            url = t.stream_url()
+        except Exception as e:
+            return self._json({"error": "获取直链失败：%s" % e}, 503)
+        hdrs = t.download_headers() or {}
+        hdr_txt = "".join("%s: %s\r\n" % (k, v) for k, v in hdrs.items())
+        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error",
+               "-user_agent", hdrs.get("User-Agent") or "KLEE/1.10"]
+        if hdr_txt:
+            cmd += ["-headers", hdr_txt]
+        if hdrs.get("Referer"):
+            cmd += ["-referer", hdrs["Referer"]]
+        cmd += ["-i", url, "-c", "copy",
+                "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+                "-f", "mp4", "pipe:1"]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except Exception as e:
+            return self._json({"error": "ffmpeg 启动失败：%s" % e}, 500)
+        # stream without Content-Length: switch this connection to HTTP/1.0 semantics
+        self.protocol_version = "HTTP/1.0"
+        self.send_response(200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Connection", "close")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        log.event("play", "remux stream start %s" % t.name[:60])
+        try:
+            while True:
+                blk = proc.stdout.read(262144)
+                if not blk:
+                    break
+                self.wfile.write(blk)
+        except Exception:
+            pass
+        finally:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            log.event("play", "remux stream end %s" % t.name[:60])
+
     def do_HEAD(self):
         if self.path.split("?")[0].startswith("/stream/"):
             return self._serve_stream(head_only=True)
@@ -162,6 +226,13 @@ class Handler(BaseHTTPRequestHandler):
         MGR.last_seen = time.time()
         path = self.path.split("?")[0]
         if path.startswith("/stream/"):
+            info = self._stream_info(path)
+            if not info:
+                return self._json({"error": "stream not found"}, 404)
+            t, _runs = info
+            # remux=1: fragmented-MP4 live stream from the share URL (works with holes / tail moov)
+            if "remux=1" in self.path and t.status != "done":
+                return self._serve_remux(t)
             return self._serve_stream()
         if path == "/api/state":
             s = MGR.snapshot()
@@ -235,7 +306,15 @@ class Handler(BaseHTTPRequestHandler):
                 t = MGR.tasks.get(tid)
                 if not t:
                     return self._json({"error": "任务不存在"}, 404)
-                url = "http://127.0.0.1:%d/stream/%s" % (self.server.server_address[1], tid)
+                port = self.server.server_address[1]
+                # finished -> local Range stream; in progress -> ffmpeg remux live stream
+                # (a partial local file with a tail moov atom or holes cannot be played directly)
+                if t.status == "done" or body.get("local"):
+                    url = "http://127.0.0.1:%d/stream/%s" % (port, tid)
+                    mode = "local"
+                else:
+                    url = "http://127.0.0.1:%d/stream/%s?remux=1" % (port, tid)
+                    mode = "remux"
                 player = ""
                 for p in (r"C:\Program Files\VideoLAN\VLC\vlc.exe",
                           r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe"):
@@ -253,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         pass
                 return self._json({"ok": True, "url": url, "launched": launched,
-                                   "name": t.name})
+                                   "mode": mode, "name": t.name})
             if path == "/api/settings":
                 return self._json({"settings": MGR.update_settings(body)})
             if path == "/api/settings/import":
@@ -297,9 +376,13 @@ class Handler(BaseHTTPRequestHandler):
                     open_window("http://127.0.0.1:%d/?quick=1" % port)
                 return self._json({"ok": True})
             if path == "/api/quit":
+                log.event("app", "quit requested via API")
+                _mark_clean_pid()
                 winframe.win_close()
                 threading.Thread(target=lambda: (time.sleep(0.5), os._exit(0)), daemon=True).start()
                 return self._json({"ok": True})
+            if path == "/api/logs/open":
+                return self._json({"ok": log.open_log_folder(), "path": log.LOG_DIR})
             if path == "/api/tasks/clear-done":
                 removed = MGR.clear_done()
                 return self._json({"ok": True, "removed": removed})
@@ -327,11 +410,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": False, "error": "已经是最新版本"})
                 def _do_update():
                     try:
+                        log.event("update", "installing update -> relaunch")
                         new = updater.download_update(info)
                         updater.prepare_apply(new)
                         winframe.win_close()
                         time.sleep(0.8)
                     except Exception as e:
+                        log.error("update", "install failed", exc=e)
                         try:
                             updater.STATE["error"] = "更新失败：%s" % e
                         except Exception:
@@ -417,6 +502,7 @@ class Handler(BaseHTTPRequestHandler):
 def make_server(port: int):
     global MGR
     MGR = engine.Manager()
+    log.event("server", "listening on 127.0.0.1:%d" % port)
     MGR.on_quick = lambda: open_window("http://127.0.0.1:%d/?quick=1" % port)
     def _notify_done(name):
         """Completion prompt: Klee card popup at the desktop's bottom-right;
@@ -465,7 +551,9 @@ def make_server(port: int):
         icon = os.path.join(WEB_DIR, "icon.png")
     winframe.start(icon,
                    on_open=lambda: winframe.win_show() or open_window("http://127.0.0.1:%d/" % port),
-                   on_exit=lambda: (winframe.win_close(),
+                   on_exit=lambda: (log.event("app", "quit from tray"),
+                                    _mark_clean_pid(),
+                                    winframe.win_close(),
                                     threading.Thread(target=lambda: (time.sleep(0.5), os._exit(0)),
                                                      daemon=True).start()),
                    on_notify_click=_reveal_last,

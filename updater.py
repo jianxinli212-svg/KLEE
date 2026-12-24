@@ -11,6 +11,7 @@ Design notes (Windows PyInstaller onefile):
   No cmd.exe / PowerShell / external updater binary needed, so EDR stays quiet.
 """
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -26,7 +27,7 @@ import urllib.request
 DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.dirname(os.path.abspath(__file__)), "KLEE")
 STATE_PATH = os.path.join(DATA_DIR, "update.json")
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 REPO = "jianxinli212-svg/KLEE"
 LATEST_API = "https://api.github.com/repos/%s/releases/latest" % REPO
 ASSET_NAME = "KLEE.exe"
@@ -117,11 +118,15 @@ def check_update(force=False, current=VERSION):
         mt = re.search(r"v?(\d+\.\d+\.\d+)", tag)
         mn = re.search(r"v?(\d+\.\d+\.\d+)", str(rel.get("name") or ""))
         latest = ("v" + (mt or mn).group(1)) if (mt or mn) else tag
-        asset_url, asset_size = "", 0
+        asset_url, asset_size, asset_sha = "", 0, ""
         for a in (rel.get("assets") or []):
             if a.get("name") == ASSET_NAME:
                 asset_url = a.get("browser_download_url") or ""
                 asset_size = int(a.get("size") or 0)
+                # GitHub publishes "sha256:<hex>" in asset.digest; empty on very old API replies
+                d = str(a.get("digest") or "")
+                if d.lower().startswith("sha256:"):
+                    asset_sha = d.split(":", 1)[1].strip().lower()
                 break
         res = {
             "tag": tag,
@@ -131,6 +136,7 @@ def check_update(force=False, current=VERSION):
             "release_url": str(rel.get("html_url") or ""),
             "asset_url": asset_url,
             "asset_size": asset_size,
+            "asset_sha256": asset_sha,
             "available": version_tuple(latest) > version_tuple(current) and bool(asset_url),
             "error": "",
         }
@@ -164,6 +170,7 @@ def download_update(info=None, on_progress=None):
         raise RuntimeError("源码运行不支持自动替换，请手动更新源码")
     dest, part = exe + ".new", exe + ".part"
     expected = int(info.get("asset_size") or 0)
+    expected_sha = str(info.get("asset_sha256") or "").lower()
     for p in (part, dest):
         try:
             if os.path.exists(p):
@@ -192,6 +199,16 @@ def download_update(info=None, on_progress=None):
                     on_progress(got, total)
         if expected and got != expected:
             raise RuntimeError("下载大小不符（%d / %d）" % (got, expected))
+        h = hashlib.sha256()
+        with open(part, "rb") as f:
+            while True:
+                blk = f.read(1048576)
+                if not blk:
+                    break
+                h.update(blk)
+        if expected_sha and h.hexdigest() != expected_sha:
+            raise RuntimeError("更新包 sha256 校验不符（应为 %s…，实为 %s…）"
+                               % (expected_sha[:16], h.hexdigest()[:16]))
         with open(part, "rb") as f:
             if f.read(2) != b"MZ":
                 raise RuntimeError("下载文件不是有效的 Windows 可执行文件")

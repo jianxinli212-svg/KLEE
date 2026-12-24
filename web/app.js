@@ -54,6 +54,7 @@ const els = {
   setSubInterval: $('setSubInterval'), setRemote: $('setRemote'), remoteUrlRow: $('remoteUrlRow'),
   remoteUrl: $('remoteUrl'), copyRemoteUrl: $('copyRemoteUrl'), setFsync: $('setFsync'),
   setUnzipArc: $('setUnzipArc'), setMediaInfo: $('setMediaInfo'), setPostCmd: $('setPostCmd'),
+  setWatchdog: $('setWatchdog'), openLogsBtn: $('openLogsBtn'),
   exportQueueBtn: $('exportQueueBtn'), importQueueBtn: $('importQueueBtn'),
   importQueueFile: $('importQueueFile'),
   updBadge: $('updBadge'), updText: $('updText'), checkUpdBtn: $('checkUpdBtn'),
@@ -899,6 +900,7 @@ async function openSettings() {
     els.setUnzipArc.checked = !!s.unzip_archive;
     els.setMediaInfo.checked = s.media_info !== false;
     els.setPostCmd.value = s.post_cmd || '';
+    els.setWatchdog.checked = s.watchdog !== false;
     refreshRemoteUrl();
     applyUiScale(s.ui_scale || 100);
     els.settingsMask.hidden = false;
@@ -968,6 +970,7 @@ els.settingsSave.addEventListener('click', async () => {
     unzip_archive: els.setUnzipArc.checked,
     media_info: els.setMediaInfo.checked,
     post_cmd: els.setPostCmd.value.trim(),
+    watchdog: els.setWatchdog.checked,
   };
   try {
     const r = await fetch('/api/settings', {
@@ -1275,7 +1278,7 @@ document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', (e) => {
   e.preventDefault();
   const text = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '').trim();
-  if (text && /pan\.quark\.cn\/s\//.test(text)) {
+  if (text && extractShareSegments(text).length) {
     els.linkInput.value = text;
     doParse();
   }
@@ -1425,6 +1428,15 @@ els.exportHistoryBtn.addEventListener('click', async () => {
     toast('历史已导出', 'ok');
   } catch (_) { toast('导出失败', 'err'); }
 });
+els.openLogsBtn.addEventListener('click', async () => {
+  try {
+    const j = await (await fetch('/api/logs/open', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    })).json();
+    if (!j.ok) toast('日志文件夹打开失败', 'err');
+  } catch (_) { toast('日志文件夹打开失败', 'err'); }
+});
+
 els.selfTestBtn.addEventListener('click', async () => {
   els.selfTestBtn.disabled = true;
   els.selfTestResult.hidden = false;

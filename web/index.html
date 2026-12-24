@@ -368,8 +368,10 @@
             <input id="setPostCmd" class="input mono" type="text" spellcheck="false" placeholder='例如 "C:\tools\notify.bat" {path} {name}'>
             <span class="field-sub">支持 {path} {dir} {name} 占位符，超时 300 秒</span>
           </div>
+          <label class="switch-row"><span class="switch-text"><span class="field-label">崩溃自动重启（守护）</span><span class="field-sub">程序意外崩溃时由守护进程自动拉起；连续 3 次快速崩溃则熔断停止</span></span><input type="checkbox" id="setWatchdog" class="switch"></label>
           <div class="ext-row adv-tools">
             <button class="btn-ghost btn-sm" id="selfTestBtn" type="button">运行自检</button>
+            <button class="btn-ghost btn-sm" id="openLogsBtn" type="button">打开日志文件夹</button>
             <button class="btn-ghost btn-sm" id="exportSettingsBtn" type="button">导出设置</button>
             <button class="btn-ghost btn-sm" id="importSettingsBtn" type="button">导入设置</button>
             <button class="btn-ghost btn-sm" id="exportQueueBtn" type="button">导出队列</button>
@@ -380,7 +382,7 @@
           <div id="selfTestResult" class="upd-notes" hidden></div>
         </div>
       </details>
-      <p class="hint ver-line">KLEE v1.9 · 蒙德炸鱼大王 制作</p>
+      <p class="hint ver-line">KLEE v1.10 · 蒙德炸鱼大王 制作</p>
     </div>
     <div class="modal-foot">
       <button class="btn-ghost btn-quit" id="quitBtn" type="button">退出 KLEE</button>
