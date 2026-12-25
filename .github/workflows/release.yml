@@ -1,0 +1,45 @@
+name: Build & Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install build deps
+        run: pip install pyinstaller
+
+      - name: Build single-file exe
+        shell: pwsh
+        run: >
+          pyinstaller --onefile --windowed --name KLEE --icon icon.ico
+          --version-file version.txt
+          --add-data "web;web" --add-data "extension;extension"
+          --add-data "assets;assets" --add-data "icon.ico;."
+          app.py
+
+      - name: Verify exe
+        shell: pwsh
+        run: |
+          $size = (Get-Item dist/KLEE.exe).Length
+          Write-Host "KLEE.exe size: $size"
+          if ($size -lt 3000000) { throw "exe suspiciously small" }
+          Get-FileHash dist/KLEE.exe -Algorithm SHA256 | Format-List
+
+      - name: Attach to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/KLEE.exe
+          fail_on_unmatched_files: true
