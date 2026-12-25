@@ -217,13 +217,41 @@ class Handler(BaseHTTPRequestHandler):
             log.event("play", "remux stream end %s" % t.name[:60])
 
     def do_HEAD(self):
+        if not self._guard():
+            self.send_response(403)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.path.split("?")[0].startswith("/stream/"):
             return self._serve_stream(head_only=True)
         self.send_response(405)
         self.end_headers()
 
+    def _guard(self):
+        """Block DNS-rebinding and cross-site CSRF on the local API.
+
+        Only the loopback Host is accepted, and any Origin must be either the
+        local UI itself or a browser extension (which talks to /api/quick).
+        Legitimate callers without Origin (Edge app nav, CLI, context menu) pass.
+        """
+        port = self.server.server_address[1]
+        host = (self.headers.get("Host") or "").strip().lower()
+        allowed_hosts = {"127.0.0.1:%d" % port, "localhost:%d" % port, "[::1]:%d" % port}
+        if host and host not in allowed_hosts:
+            return False
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin:
+            same = origin in ("http://127.0.0.1:%d" % port, "http://localhost:%d" % port,
+                              "http://[::1]:%d" % port)
+            ext = origin.startswith(("chrome-extension://", "extension://", "moz-extension://"))
+            if not (same or ext):
+                return False
+        return True
+
     def do_GET(self):
         MGR.last_seen = time.time()
+        if not self._guard():
+            return self._json({"error": "forbidden"}, 403)
         path = self.path.split("?")[0]
         if path.startswith("/stream/"):
             info = self._stream_info(path)
@@ -277,6 +305,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "read error"}, 500)
 
     def do_POST(self):
+        if not self._guard():
+            return self._json({"error": "forbidden"}, 403)
         path = self.path.split("?")[0]
         prev_seen = MGR.last_seen
         if path != "/api/quick":
@@ -287,10 +317,22 @@ class Handler(BaseHTTPRequestHandler):
                 res = MGR.parse_share(body.get("text") or "")
                 return self._json(res)
             if path == "/api/tasks":
+                items = body.get("items") or []
                 ids = MGR.create_tasks(body.get("pwd_id") or "", body.get("passcode") or "",
-                                       body.get("items") or [], body.get("dest_dir") or "",
+                                       items, body.get("dest_dir") or "",
                                        pan=body.get("pan") or "quark")
-                return self._json({"created": ids})
+                res = {"created": ids}
+                try:
+                    total = sum(int(x.get("size") or 0) for x in items)
+                    dest = (body.get("dest_dir") or "").strip() or MGR.settings.get("dest_dir") or ""
+                    free = engine.disk_free_bytes(dest)
+                    if total > 0 and free > 0 and total > free:
+                        gb = lambda b: "%.1f GB" % (b / 1073741824.0)
+                        res["warning"] = ("所选文件共 %s，目标盘剩余仅 %s，可能下到一半触发磁盘保护暂停"
+                                          % (gb(total), gb(free)))
+                except Exception:
+                    pass
+                return self._json(res)
             if path == "/api/queue/import":
                 n = MGR.queue_import(body.get("json") or "")
                 return self._json({"ok": True, "imported": n})

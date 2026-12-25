@@ -27,7 +27,7 @@
       <div class="link-field">
         <svg class="link-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
         <input id="linkInput" type="text" spellcheck="false" autocomplete="off"
-               placeholder="粘贴夸克分享链接，或带提取码的整段分享文本…">
+               placeholder="粘贴夸克 / UC 分享链接，或带提取码的整段分享文本…">
       </div>
       <button type="submit" class="btn-primary" id="parseBtn">解析</button>
     </form>
@@ -35,6 +35,9 @@
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
     </button>
     <button class="upd-badge" id="updBadge" type="button" hidden>新版本</button>
+    <button class="icon-btn" id="helpBtn" title="新手教程 / 使用帮助" aria-label="新手教程 / 使用帮助">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 0 1 4.85.8c0 1.7-2.45 2.1-2.45 3.5"/><path d="M12 16.8h.01"/></svg>
+    </button>
     <button class="icon-btn" id="settingsBtn" title="设置" aria-label="设置">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
     </button>
@@ -104,13 +107,13 @@
           <div class="empty-clover"><img src="/icon.png?v=15" alt="KLEE" width="92" height="92"></div>
           <div class="empty-title">把链接丢进来</div>
           <div class="empty-desc">
-            支持 <span class="mono">pan.quark.cn/s/…</span> 分享链接<br>
+            支持 <span class="mono">pan.quark.cn/s/…</span> / <span class="mono">drive.uc.cn/s/…</span> 分享链接<br>
             带提取码的整段分享文本也能自动识别，多条链接可一次粘贴批量解析
           </div>
           <div class="empty-tags mono">
             <span>免登录</span><span>不限大小</span><span>多直链加速</span>
           </div>
-          <div class="empty-ver mono">KLEE v1.9 · 蒙德炸鱼大王 制作</div>
+          <div class="empty-ver mono">KLEE v1.10.1 · 蒙德炸鱼大王 制作</div>
         </div>
         <div class="file-list" id="fileList" hidden></div>
       </div>
@@ -144,7 +147,7 @@
 
   <div class="power-bar" id="powerBar" hidden>
     <span class="power-dot"></span>
-    <span id="powerText">全部下载完成，即将待机…</span>
+    <span id="powerText">全部下载完成，即将自动睡眠…</span>
     <button class="power-cancel" id="powerCancel" type="button">取消</button>
   </div>
 
@@ -185,7 +188,7 @@
       <label class="switch-row">
         <span class="switch-text">
           <span class="field-label">监听剪贴板链接</span>
-          <span class="field-sub">复制夸克分享链接时自动填入并解析（与浏览器扩展互补）</span>
+          <span class="field-sub">复制夸克 / UC 分享链接时自动填入并解析（与浏览器扩展互补）</span>
         </span>
         <input type="checkbox" id="setClip" class="switch">
       </label>
@@ -271,7 +274,7 @@
         <div class="ext-row">
           <span class="switch-text">
             <span class="field-label">版本更新</span>
-            <span class="field-sub" id="updText">当前 v1.7.0</span>
+            <span class="field-sub" id="updText">当前 v1.10.1</span>
           </span>
           <span class="row-right">
             <button class="btn-ghost btn-sm" id="checkUpdBtn" type="button">检查更新</button>
@@ -382,10 +385,11 @@
           <div id="selfTestResult" class="upd-notes" hidden></div>
         </div>
       </details>
-      <p class="hint ver-line">KLEE v1.10 · 蒙德炸鱼大王 制作</p>
+      <p class="hint ver-line">KLEE v1.10.1 · 蒙德炸鱼大王 制作</p>
     </div>
     <div class="modal-foot">
       <button class="btn-ghost btn-quit" id="quitBtn" type="button">退出 KLEE</button>
+      <button class="btn-ghost btn-quit" id="helpFromSettingsBtn" type="button">新手教程</button>
       <span class="foot-spacer"></span>
       <button class="btn-ghost" id="settingsCancel" type="button">取消</button>
       <button class="btn-primary" id="settingsSave" type="button">保存</button>
@@ -415,7 +419,7 @@
       </div>
       <div class="ext-row">
         <button class="btn-ghost btn-sm" id="extReopen" type="button">重新打开扩展页</button>
-        <span class="field-sub">已装好后，浏览网页时即可自动识别夸克链接</span>
+        <span class="field-sub">已装好后，浏览网页时即可自动识别夸克 / UC 链接</span>
       </div>
     </div>
     <div class="modal-foot">
@@ -535,6 +539,95 @@
       <button class="btn-ghost btn-sm" id="subScanBtn" type="button">立即扫描</button>
       <span class="foot-spacer"></span>
       <button class="btn-primary" id="subDone" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="tutMask" hidden>
+  <div class="modal tut-modal" role="dialog" aria-modal="true" aria-labelledby="tutTitle">
+    <div class="modal-head tut-head">
+      <div class="tut-title-wrap">
+        <img src="/icon.png?v=15" alt="" width="28" height="28" class="tut-ico">
+        <div>
+          <h2 id="tutTitle">新手教程 · 快速上手 KLEE</h2>
+          <div class="tut-subtitle">免登录 · 免解析站 · 不限文件大小 · 蒙德炸鱼大王 制作</div>
+        </div>
+      </div>
+      <button class="icon-btn" id="tutClose" aria-label="关闭新手教程" type="button">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="tut-tabs" id="tutTabs" role="tablist">
+      <button class="tut-tab active" type="button" data-step="0" role="tab"><span class="tut-num">1</span>快速上手</button>
+      <button class="tut-tab" type="button" data-step="1" role="tab"><span class="tut-num">2</span>添加链接</button>
+      <button class="tut-tab" type="button" data-step="2" role="tab"><span class="tut-num">3</span>挑选文件</button>
+      <button class="tut-tab" type="button" data-step="3" role="tab"><span class="tut-num">4</span>下载加速</button>
+      <button class="tut-tab" type="button" data-step="4" role="tab"><span class="tut-num">5</span>省心自动化</button>
+      <button class="tut-tab" type="button" data-step="5" role="tab"><span class="tut-num">6</span>托盘与手机</button>
+    </div>
+    <div class="tut-body" id="tutSlides">
+      <section class="tut-slide" data-step="0">
+        <p class="tut-hero">三步下好一个分享：<b>粘贴链接解析</b> → <b>左侧勾选文件</b> → <b>点「下载选中」</b>。不需要登录网盘账号，也不用去第三方解析站填密码。</p>
+        <div class="tut-cards">
+          <div class="tut-card"><div class="tut-card-t">支持哪些链接</div><div class="tut-card-d">夸克 <span class="mono">pan.quark.cn/s/…</span>、UC <span class="mono">drive.uc.cn/s/…</span>、<span class="mono">fast.uc.cn/s/…</span>。带提取码的整段分享文本直接粘贴即可识别。</div></div>
+          <div class="tut-card"><div class="tut-card-t">批量一次粘贴</div><div class="tut-card-d">一次粘贴多条链接会自动拆分成多个解析页签，左侧顶部切换查看，不会互相覆盖。</div></div>
+          <div class="tut-card"><div class="tut-card-t">保存位置随心选</div><div class="tut-card-d">点「下载选中」可弹窗选目录（支持选任意硬盘），也可以在设置里固定默认目录、关闭每次询问。</div></div>
+          <div class="tut-card"><div class="tut-card-t">断点续传不白下</div><div class="tut-card-d">关软件、暂停或中途断网都不怕，已下载的分片会保留，下次启动自动接着下。</div></div>
+        </div>
+      </section>
+      <section class="tut-slide" data-step="1" hidden>
+        <p class="tut-hero">除了手动粘贴，KLEE 还有好几种把链接送进来的方式，挑你顺手的一个就行。</p>
+        <div class="tut-cards">
+          <div class="tut-card"><div class="tut-card-t">剪贴板自动监听</div><div class="tut-card-d">在浏览器或聊天软件里复制夸克 / UC 链接，KLEE 检测到后会自动填入并解析（设置里可开关）。</div></div>
+          <div class="tut-card"><div class="tut-card-t">浏览器扩展一键发下载</div><div class="tut-card-d">设置里点「安装浏览器扩展」会释放扩展并打开扩展页；开启「开发者模式」→「加载解压缩的扩展」选它即可。网页检测到网盘链接时右下角会弹出暖色小卡片，点「用 KLEE 下载」直接进软件。</div></div>
+          <div class="tut-card"><div class="tut-card-t">右键菜单与全局搜索</div><div class="tut-card-d">设置里开启「添加到右键菜单」后，选中链接文本右键「用 KLEE 下载」也能发过来。顶栏放大镜支持全局搜索分享、队列与历史。</div></div>
+          <div class="tut-card"><div class="tut-card-t">订阅追更</div><div class="tut-card-d">队列右上角的「订阅」适合连续剧、合集：KLEE 定期扫描分享目录，发现新文件自动下载，重复文件自动跳过。</div></div>
+        </div>
+        <p class="tut-note">提示：扩展更新后，需要在 edge://extensions 页面点一次扩展卡片上的「重新加载」才会生效。</p>
+      </section>
+      <section class="tut-slide" data-step="2" hidden>
+        <p class="tut-hero">左边「Source」像网页版夸克一样点文件夹进去挑文件，不用把整个分享都拖下来。</p>
+        <div class="tut-cards">
+          <div class="tut-card"><div class="tut-card-t">点进去 · 返回去</div><div class="tut-card-d">双击或点击文件夹进入下一层，上方面包屑和返回箭头随时回到上级；键盘 Backspace 也可返回。</div></div>
+          <div class="tut-card"><div class="tut-card-t">搜索、筛选与自动勾选</div><div class="tut-card-d">可按文件名搜索，或一键筛「视频 / 压缩包 / ≥1GB」。右上「自动勾选」能批量只勾视频、只勾大文件或排除小杂项。</div></div>
+          <div class="tut-card"><div class="tut-card-t">重名与历史去重保护</div><div class="tut-card-d">同名但大小不同的文件会自动另存为「名字 (1)」不覆盖旧文件；与历史记录同名同大小的文件默认不重复下载（可在设置关闭）。</div></div>
+          <div class="tut-card"><div class="tut-card-t">勾选了当前目录？</div><div class="tut-card-d">底部「全选当前」只勾当前这一层。想跨文件夹累积选择，就进入不同文件夹分别勾选，最后一起点「下载选中」。</div></div>
+        </div>
+      </section>
+      <section class="tut-slide" data-step="3" hidden>
+        <p class="tut-hero">默认的「12 直链 × 每直链 48 连接 = 576 并发」是实测甜点参数，日常不用刻意调高。</p>
+        <div class="tut-cards">
+          <div class="tut-card"><div class="tut-card-t">为什么有时快有时慢</div><div class="tut-card-d">夸克按单条直链限速，多直链并行可以线性叠加；但 CDN 在不同时段本身有限速，速度波动通常来自服务端而非软件。</div></div>
+          <div class="tut-card"><div class="tut-card-t">UC 网盘怎么提速</div><div class="tut-card-d">UC 分享不填 Cookie 时走游客通道（约 100 KB/s/连接），链接多也能跑；想更快可在设置里粘贴 UC Cookie。</div></div>
+          <div class="tut-card"><div class="tut-card-t">任务卡片上的实用按钮</div><div class="tut-card-d">下载中可「暂停 / 继续」「置顶」「取消」，还有<b>「边下边播」</b>（视频不用等下完就能看）和<b>「导出直链」</b>（生成 aria2 / curl 命令交给别的下载器）。</div></div>
+          <div class="tut-card"><div class="tut-card-t">怕占满带宽或硬盘？</div><div class="tut-card-d">设置里支持全局限速、定时限速窗口（如夜间跑满、白天限速）、剩余磁盘空间低于阈值自动暂停、性能预设一键切换。</div></div>
+        </div>
+      </section>
+      <section class="tut-slide" data-step="4" hidden>
+        <p class="tut-hero">挂后台下大文件时，这些自动化功能可以帮你收尾（都在设置里按需开启）。</p>
+        <div class="tut-cards">
+          <div class="tut-card"><div class="tut-card-t">下载完自动校验</div><div class="tut-card-d">「完成后校验」会比对文件大小并随机抽样内容，失败自动重试，避免下到坏文件还以为下好了。</div></div>
+          <div class="tut-card"><div class="tut-card-t">归类、解压与 SHA-256</div><div class="tut-card-d">支持完成后按类型移入视频/压缩包子目录、自动解压 zip（及 rar/7z，需本机装有 7-Zip/WinRAR）、计算 SHA-256 写进历史。</div></div>
+          <div class="tut-card"><div class="tut-card-t">可莉提示与自动睡眠</div><div class="tut-card-d">完成时播放可莉语音并在右下角弹出可莉完成卡片（点击卡片直接定位文件）。「全部完成后」可设为自动睡眠或关机，触发前有 30 秒可取消。</div></div>
+          <div class="tut-card"><div class="tut-card-t">历史、队列备份与自检</div><div class="tut-card-d">「历史」里可一键打开目录、复制分享链接或重新下载；设置里可导出/导入设置与队列，遇到问题先点「运行自检」。</div></div>
+        </div>
+      </section>
+      <section class="tut-slide" data-step="5" hidden>
+        <p class="tut-hero">窗口右上角那排小按钮管的是窗口本身：最小化、最大化、隐藏到托盘、关闭（×）。</p>
+        <div class="tut-cards">
+          <div class="tut-card"><div class="tut-card-t">隐藏到托盘 ≠ 退出</div><div class="tut-card-d">点托盘图标按钮（下载箭头图标）或点「×」后选「隐藏到托盘」，窗口收起但下载继续在后台跑。点任务栏托盘里的四叶草图标即可唤回。</div></div>
+          <div class="tut-card"><div class="tut-card-t">彻底退出怎么点</div><div class="tut-card-d">点「×」后选「退出 KLEE」，或在托盘图标右键菜单里退出。直接退出时任务会安全暂停，下次打开自动续传；崩溃守护也可在设置里开关。</div></div>
+          <div class="tut-card"><div class="tut-card-t">手机局域网控制</div><div class="tut-card-d">设置里开启「手机局域网控制」后，同一 Wi-Fi 下的手机浏览器打开设置里给出的地址（自带随机 token），就能躺着贴链接、看进度、暂停/继续。</div></div>
+          <div class="tut-card"><div class="tut-card-t">这份教程随时能再看</div><div class="tut-card-d">点顶栏齿轮左边的「?」按钮，或设置底部的「新手教程」即可重新打开。按 Esc 或点空白处随时关闭。</div></div>
+        </div>
+      </section>
+    </div>
+    <div class="modal-foot tut-foot">
+      <span class="field-sub" id="tutHint">按 Esc 关闭 · 顶栏「?」随时重看</span>
+      <span class="foot-spacer"></span>
+      <div class="tut-dots" id="tutDots" aria-hidden="true"></div>
+      <button class="btn-ghost" id="tutPrev" type="button">上一步</button>
+      <button class="btn-primary" id="tutNext" type="button">下一步</button>
     </div>
   </div>
 </div>

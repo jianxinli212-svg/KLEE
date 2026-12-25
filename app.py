@@ -326,7 +326,7 @@ def submit_cli_links(port):
     """Forward share links passed on the command line (or via the Windows context menu)."""
     links = []
     for a in sys.argv[1:]:
-        if "pan.quark.cn/s/" in a or a.lower().endswith(".txt"):
+        if any(h in a for h in ("pan.quark.cn/s/", "drive.uc.cn/s/", "fast.uc.cn/s/")) or a.lower().endswith(".txt"):
             if a.lower().endswith(".txt") and os.path.isfile(a):
                 try:
                     links.append(open(a, encoding="utf-8", errors="replace").read())

@@ -339,9 +339,9 @@ def http_json(url: str, method: str = "GET", body=None, timeout: int = 25):
 def parse_link(text: str):
     """Extract (pwd_id, passcode) from a share URL or a whole pasted share blob."""
     t = (text or "").strip()
-    m = re.search(r"pan\.quark\.cn/s/([0-9a-zA-Z]+)", t)
+    m = re.search(r"(?:pan\.quark\.cn|drive\.uc\.cn|fast\.uc\.cn)/s/([0-9a-zA-Z]+)", t)
     if not m:
-        raise QuarkError("没有识别到夸克分享链接（应为 pan.quark.cn/s/xxxx）")
+        raise QuarkError("没有识别到网盘分享链接（应为 pan.quark.cn/s/… 或 drive.uc.cn/s/…）")
     pwd_id = m.group(1)
     passcode = ""
     m2 = re.search(r"[?&]pwd=([A-Za-z0-9]+)", t)

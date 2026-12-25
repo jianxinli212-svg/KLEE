@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "KLEE 网盘链接嗅探",
-  "version": "1.8.0",
-  "description": "检测网页上的夸克网盘分享链接，一键发送到 KLEE 下载",
+  "version": "1.10.0",
+  "description": "检测网页上的夸克 / UC 网盘分享链接，一键发送到 KLEE 下载",
   "host_permissions": ["http://127.0.0.1/*"],
   "web_accessible_resources": [{ "resources": ["icon.png"], "matches": ["<all_urls>"] }],
   "background": { "service_worker": "background.js" },

@@ -60,6 +60,9 @@ const els = {
   updBadge: $('updBadge'), updText: $('updText'), checkUpdBtn: $('checkUpdBtn'),
   installUpdBtn: $('installUpdBtn'), updBar: $('updBar'), updBarFill: $('updBarFill'),
   updNotes: $('updNotes'),
+  helpBtn: $('helpBtn'), helpFromSettingsBtn: $('helpFromSettingsBtn'),
+  tutMask: $('tutMask'), tutClose: $('tutClose'), tutTabs: $('tutTabs'),
+  tutSlides: $('tutSlides'), tutDots: $('tutDots'), tutPrev: $('tutPrev'), tutNext: $('tutNext'),
   toast: $('toast'),
 };
 
@@ -587,7 +590,8 @@ els.downloadBtn.addEventListener('click', async () => {
     });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || '创建任务失败');
-    toast('已加入队列 ' + j.created.length + ' 项' + (destDir ? ' → ' + destDir : ''), 'ok');
+    if (j.warning) toast(j.warning, 'err');
+    else toast('已加入队列 ' + j.created.length + ' 项' + (destDir ? ' → ' + destDir : ''), 'ok');
     poll();
   } catch (e) {
     toast(e.message || '创建任务失败', 'err');
@@ -914,6 +918,7 @@ els.settingsClose.addEventListener('click', closeSettings);
 els.settingsCancel.addEventListener('click', closeSettings);
 els.settingsMask.addEventListener('click', (e) => { if (e.target === els.settingsMask) closeSettings(); });
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !els.tutMask.hidden) { closeTutorial(); return; }
   if (e.key === 'Escape' && !els.quitMask.hidden) { closeQuitDialog(); return; }
   if (e.key === 'Escape' && !els.histMask.hidden) { closeHistory(); return; }
   if (e.key === 'Escape' && !els.extMask.hidden) { closeExt(); return; }
@@ -1168,7 +1173,7 @@ function renderHistory() {
     };
     const bOpen = mk('打开目录', '在资源管理器中定位该文件');
     const bRedo = mk('重新下载', '重新解析并加入下载队列');
-    const bLink = mk('复制链接', '复制夸克分享链接');
+    const bLink = mk('复制链接', '复制分享链接');
     bOpen.addEventListener('click', async () => {
       try {
         const r = await fetch('/api/history/reveal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: h.id }) });
@@ -1192,7 +1197,8 @@ function renderHistory() {
       bRedo.disabled = false;
     });
     bLink.addEventListener('click', async () => {
-      const url = 'https://pan.quark.cn/s/' + (h.pwd_id || '') + (h.passcode ? ('?pwd=' + h.passcode) : '');
+      const host = h.pan === 'uc' ? 'drive.uc.cn' : 'pan.quark.cn';
+      const url = 'https://' + host + '/s/' + (h.pwd_id || '') + (h.passcode ? ('?pwd=' + h.passcode) : '');
       try { await navigator.clipboard.writeText(url); toast('已复制分享链接', 'ok'); }
       catch (_) { toast(url, 'ok'); }
     });
@@ -1614,3 +1620,56 @@ els.importQueueFile.addEventListener('change', async () => {
   } catch (e) { toast('导入失败', 'err'); }
   els.importQueueFile.value = '';
 });
+
+/* ---------- tutorial / onboarding ---------- */
+const TUT_KEY = 'klee_tutorial_seen_v1';
+let tutStep = 0;
+
+function setTutStep(i) {
+  const tabs = Array.from(els.tutTabs.querySelectorAll('.tut-tab'));
+  const max = tabs.length - 1;
+  tutStep = Math.max(0, Math.min(max, i));
+  tabs.forEach((b, idx) => b.classList.toggle('active', idx === tutStep));
+  els.tutSlides.querySelectorAll('.tut-slide').forEach((s, idx) => { s.hidden = idx !== tutStep; });
+  els.tutDots.innerHTML = tabs.map((_, idx) =>
+    '<button type="button" class="tut-dot' + (idx === tutStep ? ' active' : '') + '" data-dot="' + idx + '" tabindex="-1"></button>'
+  ).join('');
+  els.tutPrev.disabled = tutStep === 0;
+  els.tutPrev.style.visibility = tutStep === 0 ? 'hidden' : 'visible';
+  els.tutNext.textContent = tutStep === max ? '开始使用' : '下一步';
+}
+
+function openTutorial(step) {
+  els.tutMask.hidden = false;
+  setTutStep(typeof step === 'number' ? step : 0);
+}
+
+function closeTutorial() {
+  els.tutMask.hidden = true;
+  try { localStorage.setItem(TUT_KEY, '1'); } catch (_) {}
+}
+
+els.helpBtn.addEventListener('click', () => { closeSettings(); openTutorial(0); });
+els.helpFromSettingsBtn.addEventListener('click', () => { closeSettings(); openTutorial(0); });
+els.tutClose.addEventListener('click', closeTutorial);
+els.tutPrev.addEventListener('click', () => setTutStep(tutStep - 1));
+els.tutNext.addEventListener('click', () => {
+  const max = els.tutTabs.querySelectorAll('.tut-tab').length - 1;
+  if (tutStep >= max) closeTutorial();
+  else setTutStep(tutStep + 1);
+});
+els.tutTabs.addEventListener('click', (e) => {
+  const b = e.target.closest('.tut-tab');
+  if (b) setTutStep(parseInt(b.dataset.step, 10) || 0);
+});
+els.tutDots.addEventListener('click', (e) => {
+  const d = e.target.closest('[data-dot]');
+  if (d) setTutStep(parseInt(d.dataset.dot, 10) || 0);
+});
+els.tutMask.addEventListener('click', (e) => { if (e.target === els.tutMask) closeTutorial(); });
+
+setTimeout(() => {
+  try {
+    if (!localStorage.getItem(TUT_KEY) && !location.search.includes('no_tut=1')) openTutorial(0);
+  } catch (_) {}
+}, 650);

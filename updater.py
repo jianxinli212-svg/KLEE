@@ -27,7 +27,7 @@ import urllib.request
 DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.dirname(os.path.abspath(__file__)), "KLEE")
 STATE_PATH = os.path.join(DATA_DIR, "update.json")
 
-VERSION = "1.10.0"
+VERSION = "1.10.1"
 REPO = "jianxinli212-svg/KLEE"
 LATEST_API = "https://api.github.com/repos/%s/releases/latest" % REPO
 ASSET_NAME = "KLEE.exe"
@@ -72,22 +72,28 @@ def status():
         return dict(STATE)
 
 
-def _ctx():
-    global _UNVERIFIED
-    if _UNVERIFIED:
+def _ctx(unverified=False):
+    if unverified:
         return ssl._create_unverified_context()
     return ssl.create_default_context()
 
 
-def _urlopen(req, timeout=20):
-    """Try strict TLS first; fall back once if a local corporate proxy presents an untrusted cert."""
+def _urlopen(req, timeout=20, allow_downgrade=True):
+    """Strict TLS first. A local MITM proxy may break cert checks on the API
+    (metadata only). Never downgrade when fetching the executable itself:
+    `allow_downgrade=False` keeps strict TLS so a tampered binary is rejected.
+    """
     global _UNVERIFIED
     try:
-        return urllib.request.urlopen(req, timeout=timeout, context=_ctx())
+        return urllib.request.urlopen(req, timeout=timeout, context=_ctx(False))
     except urllib.error.URLError as e:
-        if isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError) and not _UNVERIFIED:
-            _UNVERIFIED = True
-            return urllib.request.urlopen(req, timeout=timeout, context=_ctx())
+        if (allow_downgrade and _UNVERIFIED
+                and isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError)):
+            return urllib.request.urlopen(req, timeout=timeout, context=_ctx(True))
+        if (allow_downgrade and not _UNVERIFIED
+                and isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError)):
+            _UNVERIFIED = True  # only for metadata reads, never for the exe
+            return urllib.request.urlopen(req, timeout=timeout, context=_ctx(True))
         raise
 
 
@@ -181,8 +187,12 @@ def download_update(info=None, on_progress=None):
         STATE.update({"downloading": True, "downloaded": 0, "total": expected,
                       "progress": 0.0, "error": ""})
     try:
+        # The exe must be authenticated: strict TLS + a SHA-256 digest from the
+        # signed GitHub Release. Refuse to install if either is unavailable.
+        if not expected_sha or not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+            raise RuntimeError("Release 缺少可用的 sha256 摘要，出于安全考虑拒绝安装")
         req = urllib.request.Request(url, headers={"User-Agent": UA})
-        with _urlopen(req, timeout=120) as r, open(part, "wb") as f:
+        with _urlopen(req, timeout=120, allow_downgrade=False) as r, open(part, "wb") as f:
             got = 0
             total = int(r.headers.get("Content-Length") or expected or 0)
             while True:
@@ -206,7 +216,7 @@ def download_update(info=None, on_progress=None):
                 if not blk:
                     break
                 h.update(blk)
-        if expected_sha and h.hexdigest() != expected_sha:
+        if h.hexdigest() != expected_sha:
             raise RuntimeError("更新包 sha256 校验不符（应为 %s…，实为 %s…）"
                                % (expected_sha[:16], h.hexdigest()[:16]))
         with open(part, "rb") as f:

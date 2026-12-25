@@ -3,7 +3,7 @@
   if (window.__kleeSnifferLoaded) return;
   window.__kleeSnifferLoaded = true;
 
-  const RE = /https?:\/\/pan\.quark\.cn\/s\/[0-9a-zA-Z]+(?:\?[^\s"'<>]*)?/g;
+  const RE = /https?:\/\/(?:pan\.quark\.cn|drive\.uc\.cn|fast\.uc\.cn)\/s\/[0-9a-zA-Z]+(?:\?[^\s"'<>]*)?/g;
   const seen = new Set();
   let card = null;
   let currentUrl = '';
@@ -28,7 +28,7 @@
       card.innerHTML =
         '<div class="klee-sniff-head">' +
           '<img class="klee-sniff-ico" src="' + chrome.runtime.getURL('icon.png') + '" alt="KLEE">' +
-          '<span class="klee-sniff-title">KLEE · 检测到夸克分享链接</span>' +
+          '<span class="klee-sniff-title">KLEE · 检测到网盘分享链接</span>' +
           '<button class="klee-sniff-close" title="关闭">×</button>' +
         '</div>' +
         '<div class="klee-sniff-url"></div>' +
@@ -83,7 +83,7 @@
 
   function scanDocument() {
     try {
-      document.querySelectorAll('a[href*="pan.quark.cn/s/"]').forEach((a) => scan(a.href));
+      document.querySelectorAll('a[href*="pan.quark.cn/s/"], a[href*="drive.uc.cn/s/"], a[href*="fast.uc.cn/s/"]').forEach((a) => scan(a.href));
       const bodyText = document.body ? document.body.innerText : '';
       if (bodyText) {
         const m = bodyText.match(RE);
