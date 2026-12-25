@@ -31,6 +31,39 @@ object KleePrefs {
     fun setAutoOrganize(ctx: Context, v: Boolean) {
         p(ctx).edit().putBoolean("auto_organize", v).apply()
     }
+
+    /** Extract finished .zip archives into a sibling folder (MediaStore dir only). */
+    fun autoUnzip(ctx: Context): Boolean = p(ctx).getBoolean("auto_unzip", false)
+
+    fun setAutoUnzip(ctx: Context, v: Boolean) {
+        p(ctx).edit().putBoolean("auto_unzip", v).apply()
+    }
+
+    /** SAF tree uri chosen via ACTION_OPEN_DOCUMENT_TREE; empty = default Download/KLEE. */
+    fun treeUri(ctx: Context): String = p(ctx).getString("tree_uri", "") ?: ""
+
+    fun setTreeUri(ctx: Context, v: String) {
+        p(ctx).edit().putString("tree_uri", v).apply()
+    }
+
+    fun treeLabel(ctx: Context): String = p(ctx).getString("tree_label", "") ?: ""
+
+    fun setTreeLabel(ctx: Context, v: String) {
+        p(ctx).edit().putString("tree_label", v).apply()
+    }
+
+    /** Subscriptions (share links watched for new files) as a JSON array string. */
+    fun subsJson(ctx: Context): String = p(ctx).getString("subs_json", "[]") ?: "[]"
+
+    fun setSubsJson(ctx: Context, v: String) {
+        p(ctx).edit().putString("subs_json", v).apply()
+    }
+
+    fun lastSubScan(ctx: Context): Long = p(ctx).getLong("last_sub_scan", 0L)
+
+    fun setLastSubScan(ctx: Context, v: Long) {
+        p(ctx).edit().putLong("last_sub_scan", v).apply()
+    }
 }
 
 /** Live network transport state, refreshed by the service's network callback. */

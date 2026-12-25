@@ -61,6 +61,7 @@ class DownloadService : Service() {
         const val SEG_COUNT = 4                 // concurrent Range connections per file
         const val MULTI_MIN_SIZE = 8L * 1024 * 1024
         const val WIFI_WAIT_MSG = "等待 Wi-Fi（仅 Wi-Fi 模式）"
+        const val MIN_FREE_MARGIN = 200L * 1024 * 1024
     }
 
     private val activeIds: MutableSet<String> = Collections.synchronizedSet(HashSet())
@@ -552,6 +553,15 @@ class DownloadService : Service() {
                 t.error = WIFI_WAIT_MSG
                 return
             }
+            // disk space guard: refuse to start if remaining space can't hold the file + margin
+            if (t.size > 0) {
+                val free = freeBytes()
+                if (free in 1 until (t.size + MIN_FREE_MARGIN)) {
+                    t.status = "error"
+                    t.error = "存储空间不足：需要 ${fmtSize(t.size + MIN_FREE_MARGIN)}，可用 ${fmtSize(free)}"
+                    return
+                }
+            }
             t.status = "signing"
             t.error = ""
             val s = PanSession(t.pan, t.pwdId, t.passcode, t.stoken, "", "")
@@ -601,6 +611,9 @@ class DownloadService : Service() {
                     )
                 )
                 notifyDone(t)
+                if (KleePrefs.autoUnzip(this) && KleePrefs.treeUri(this).isEmpty()) {
+                    unzipIfNeeded(t)
+                }
             }
         } catch (e: PauseSignal) {
             t.status = "paused"
@@ -656,9 +669,9 @@ class DownloadService : Service() {
         private val channel: FileChannel
 
         init {
-            if (api29 && uri != null) {
+            if (uri != null) {
                 val p = contentResolver.openFileDescriptor(uri, "rw")
-                    ?: throw RuntimeException("MediaStore 打开文件失败")
+                    ?: throw RuntimeException("打开文件失败")
                 pfd = p
                 channel = FileOutputStream(p.fileDescriptor).channel
             } else {
@@ -724,7 +737,7 @@ class DownloadService : Service() {
                 pfd?.close()
             } catch (_: Exception) {
             }
-            if (api29 && uri != null) {
+            if (uri != null) {
                 try {
                     contentResolver.delete(uri, null, null)
                 } catch (_: Exception) {
@@ -777,7 +790,7 @@ class DownloadService : Service() {
         }
         val segList = segs!!
         val target = ensureTarget(t)
-        val sink = RandomSink(target.uri, target.file, Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        val sink = RandomSink(target.uri, target.file, KleePrefs.treeUri(this).isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
         val doneRef = AtomicLong(segList.sumOf { (it.cur - it.start).coerceAtLeast(0) })
         t.done = doneRef.get()
         t.segState = serializeSegs(segList)
@@ -946,7 +959,7 @@ class DownloadService : Service() {
     private fun actualSize(t: DownloadStore.Task): Long {
         return try {
             if (t.uri.isEmpty()) return -1
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (t.uri.startsWith("content://") || Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 contentResolver.openFileDescriptor(Uri.parse(t.uri), "r")?.use { it.statSize } ?: -1
             } else {
                 File(Uri.parse(t.uri).path ?: "").length()
@@ -978,7 +991,7 @@ class DownloadService : Service() {
         try {
             val head = ByteArray(16)
             val tail = ByteArray(16)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (t.uri.startsWith("content://") || Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 contentResolver.openFileDescriptor(Uri.parse(t.uri), "r")?.use { p ->
                     java.io.FileInputStream(p.fileDescriptor).use { fis ->
                         val ch = fis.channel
@@ -1169,7 +1182,7 @@ class DownloadService : Service() {
                 stream.close()
             } catch (_: Exception) {
             }
-            if (api29 && uri != null) {
+            if (uri != null) {
                 try {
                     contentResolver.delete(uri, null, null)
                 } catch (_: Exception) {
@@ -1192,6 +1205,23 @@ class DownloadService : Service() {
     /** Create (or reuse) the destination file entry without opening a stream. */
     private fun ensureTarget(t: DownloadStore.Task): Target {
         val name = safeName(t.name)
+        val treeStr = KleePrefs.treeUri(this)
+        if (treeStr.isNotEmpty()) {
+            // SAF custom directory: create the document inside the chosen tree
+            var uri: Uri? = if (t.uri.isNotEmpty()) Uri.parse(t.uri) else null
+            if (uri == null) {
+                val tree = Uri.parse(treeStr)
+                val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                    tree, android.provider.DocumentsContract.getTreeDocumentId(tree)
+                )
+                uri = android.provider.DocumentsContract.createDocument(contentResolver, parent, mimeOf(name), name)
+                    ?: throw RuntimeException("自定义目录创建文件失败")
+                t.uri = uri.toString()
+            }
+            val label = KleePrefs.treeLabel(this).ifEmpty { "自定义目录" }
+            t.savedPath = "$label/$name"
+            return Target(uri, null)
+        }
         val relDir = relativeDir(t)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             var uri: Uri? = if (t.uri.isNotEmpty()) Uri.parse(t.uri) else null
@@ -1237,14 +1267,69 @@ class DownloadService : Service() {
 
     private fun openSink(t: DownloadStore.Task, append: Boolean): OutputSink {
         val target = ensureTarget(t)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val uri = target.uri!!
+        if (target.uri != null) {
             val mode = if (append) "wa" else "wt"
-            val out = contentResolver.openOutputStream(uri, mode)
-                ?: throw RuntimeException("MediaStore 打开输出失败")
-            return OutputSink(uri, null, out, true)
-        } else {
-            return OutputSink(null, target.file!!, FileOutputStream(target.file, append), false)
+            val out = contentResolver.openOutputStream(target.uri, mode)
+                ?: throw RuntimeException("打开输出失败")
+            // only MediaStore entries are finalized via IS_PENDING; SAF documents are not
+            val mediaStore = KleePrefs.treeUri(this).isEmpty()
+            return OutputSink(target.uri, null, out, mediaStore)
+        }
+        return OutputSink(null, target.file!!, FileOutputStream(target.file, append), false)
+    }
+
+    private fun freeBytes(): Long {
+        return try {
+            android.os.StatFs(Environment.getExternalStorageDirectory().path).availableBytes
+        } catch (_: Exception) {
+            -1L
+        }
+    }
+
+    /**
+     * Auto-extract a finished .zip into Download/KLEE/<stem>/... via MediaStore.
+     * zip-slip guarded; capped at 5000 entries; Android 10+ only (silently skipped below).
+     */
+    private fun unzipIfNeeded(t: DownloadStore.Task) {
+        if (!t.name.lowercase().endsWith(".zip")) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (t.uri.isEmpty()) return
+        try {
+            val stem = safeName(t.name).substringBeforeLast('.', "zip").ifEmpty { "zip" }
+            val baseRel = relativeDir(t) + "/" + stem
+            val zin = contentResolver.openInputStream(Uri.parse(t.uri)) ?: return
+            var count = 0
+            java.util.zip.ZipInputStream(zin.buffered()).use { zis ->
+                while (true) {
+                    val e = zis.nextEntry ?: break
+                    if (e.isDirectory) continue
+                    val rel = e.name.replace('\\', '/').trimStart('/')
+                    if (rel.isEmpty()) continue
+                    val parts = rel.split('/')
+                    if (parts.any { it == ".." || it == "." || it.isEmpty() }) continue
+                    if (parts[0].contains(':')) continue
+                    if (++count > 5000) break
+                    val fname = parts.last()
+                    val dirRel = if (parts.size > 1) baseRel + "/" + parts.dropLast(1).joinToString("/") else baseRel
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, fname)
+                        put(MediaStore.Downloads.MIME_TYPE, mimeOf(fname))
+                        put(MediaStore.Downloads.RELATIVE_PATH, dirRel)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val out = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: continue
+                    try {
+                        contentResolver.openOutputStream(out, "wt")?.use { os -> zis.copyTo(os, 64 * 1024) }
+                        contentResolver.update(
+                            out,
+                            ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                            null, null
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        } catch (_: Exception) {
         }
     }
 }

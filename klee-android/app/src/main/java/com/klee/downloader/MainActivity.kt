@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.provider.DocumentsContract
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -24,6 +25,8 @@ import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -80,6 +83,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chipWifiOnly: TextView
     private lateinit var chipSpeed: TextView
     private lateinit var chipOrganize: TextView
+    private lateinit var chipUnzip: TextView
+    private lateinit var chipDir: TextView
+    private lateinit var chipSubs: TextView
+    private var scanning = false
 
     private lateinit var btnCopyDir: TextView
     private lateinit var rvHistory: RecyclerView
@@ -97,6 +104,22 @@ class MainActivity : AppCompatActivity() {
 
     private val io = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
+
+    private val dirPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+            }
+            KleePrefs.setTreeUri(this, uri.toString())
+            KleePrefs.setTreeLabel(this, dirLabel(uri))
+            syncOptChips()
+            toast("保存目录已设为：" + KleePrefs.treeLabel(this) + "（新任务生效）")
+        }
+    }
 
     private val fileAdapter = FileAdapter()
     private val taskAdapter = TaskAdapter()
@@ -133,6 +156,12 @@ class MainActivity : AppCompatActivity() {
                 refreshTasks()
                 toast("已自动恢复上次未完成的下载")
             }, 350)
+        }
+        val subsAuto = Subs.load(this)
+        if (subsAuto.isNotEmpty() &&
+            System.currentTimeMillis() - KleePrefs.lastSubScan(this) > 6 * 3600 * 1000L
+        ) {
+            ui.postDelayed({ scanSubs(subsAuto, null, true) }, 1800)
         }
     }
 
@@ -180,6 +209,9 @@ class MainActivity : AppCompatActivity() {
         chipWifiOnly = findViewById(R.id.chipWifiOnly)
         chipSpeed = findViewById(R.id.chipSpeed)
         chipOrganize = findViewById(R.id.chipOrganize)
+        chipUnzip = findViewById(R.id.chipUnzip)
+        chipDir = findViewById(R.id.chipDir)
+        chipSubs = findViewById(R.id.chipSubs)
 
         btnCopyDir = findViewById(R.id.btnCopyDir)
         rvHistory = findViewById(R.id.rvHistory)
@@ -193,6 +225,7 @@ class MainActivity : AppCompatActivity() {
 
         btnParse.setOnClickListener { doParse() }
         btnDownload.setOnClickListener { startDownload() }
+        chipSubs.setOnClickListener { openSubsDialog() }
         etSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -245,6 +278,29 @@ class MainActivity : AppCompatActivity() {
             syncOptChips()
             toast(if (v) "已开启自动归类：新任务按类型存入子文件夹" else "已关闭自动归类")
         }
+        chipUnzip.setOnClickListener {
+            val v = !KleePrefs.autoUnzip(this)
+            KleePrefs.setAutoUnzip(this, v)
+            syncOptChips()
+            toast(if (v) "已开启自动解压：下载完成的 .zip 解压到 Download/KLEE/<文件名>/" else "已关闭自动解压")
+        }
+        chipDir.setOnClickListener {
+            val opts = arrayOf("选择自定义文件夹…", "恢复默认目录（Download/KLEE）")
+            AlertDialog.Builder(this).setTitle("保存目录").setItems(opts) { _, w ->
+                if (w == 0) {
+                    try {
+                        dirPicker.launch(null)
+                    } catch (_: Exception) {
+                        toast("系统文件选择器不可用")
+                    }
+                } else {
+                    KleePrefs.setTreeUri(this, "")
+                    KleePrefs.setTreeLabel(this, "")
+                    syncOptChips()
+                    toast("已恢复默认保存目录 Download/KLEE")
+                }
+            }.show()
+        }
         syncOptChips()
     }
 
@@ -266,6 +322,156 @@ class MainActivity : AppCompatActivity() {
         }
         chipSpeed.setBackgroundResource(if (kb > 0) R.drawable.bg_chip_on else R.drawable.bg_chip_off)
         chipSpeed.setTextColor(if (kb > 0) on else off)
+        val uz = KleePrefs.autoUnzip(this)
+        chipUnzip.setBackgroundResource(if (uz) R.drawable.bg_chip_on else R.drawable.bg_chip_off)
+        chipUnzip.setTextColor(if (uz) on else off)
+        val tree = KleePrefs.treeUri(this)
+        chipDir.text = if (tree.isEmpty()) "目录：默认" else
+            "目录：" + KleePrefs.treeLabel(this).ifEmpty { "自定义" }
+        chipDir.setBackgroundResource(if (tree.isNotEmpty()) R.drawable.bg_chip_on else R.drawable.bg_chip_off)
+        chipDir.setTextColor(if (tree.isNotEmpty()) on else off)
+        val subN = Subs.load(this).size
+        chipSubs.text = if (subN > 0) "订阅追更（$subN）" else "订阅追更"
+    }
+
+    private fun dirLabel(uri: Uri): String {
+        return try {
+            val id = DocumentsContract.getTreeDocumentId(uri)
+            val seg = id.substringAfter(':', id).trim('/')
+            seg.substringAfterLast('/').ifEmpty { seg.ifEmpty { "自定义目录" } }
+        } catch (_: Exception) {
+            "自定义目录"
+        }
+    }
+
+    // ---- subscriptions: watch share links for newly added files
+
+    private fun openSubsDialog() {
+        val subs = Subs.load(this)
+        if (subs.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("订阅追更")
+                .setMessage("先在输入框粘贴一条夸克 / UC 分享链接，再点「订阅当前链接」。\n\n订阅后每次打开 App（超过 6 小时）或手动扫描时，会检查分享里是否有新文件，发现新文件自动加入下载；已见过的文件不会重复下载。")
+                .setPositiveButton("订阅当前链接") { _, _ -> addSubFromInput() }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+        val items = ArrayList<String>()
+        for (s in subs) items.add("📌 " + s.url.replace("\n", " ").take(46))
+        items.add("＋ 订阅当前输入框里的链接")
+        items.add("🔄 立即扫描全部（" + subs.size + " 个）")
+        AlertDialog.Builder(this)
+            .setTitle("订阅追更")
+            .setItems(items.toTypedArray()) { _, which ->
+                when {
+                    which < subs.size -> {
+                        val sub = subs[which]
+                        AlertDialog.Builder(this)
+                            .setTitle(sub.url.replace("\n", " ").take(60))
+                            .setItems(arrayOf("立即扫描这个订阅", "删除这个订阅")) { _, w ->
+                                if (w == 0) scanSubs(subs, sub) else {
+                                    subs.removeAt(which)
+                                    Subs.save(this, subs)
+                                    syncOptChips()
+                                    toast("已删除订阅")
+                                }
+                            }.show()
+                    }
+                    which == subs.size -> addSubFromInput()
+                    else -> scanSubs(subs)
+                }
+            }
+            .show()
+    }
+
+    private fun addSubFromInput() {
+        val text = etLink.text.toString().trim()
+        val link = LinkParser.detect(text)
+        if (link == null) {
+            toast("先在输入框粘贴一条夸克 / UC 分享链接")
+            return
+        }
+        val subs = Subs.load(this)
+        if (subs.any { it.pwdId == link.pwdId && it.pan == link.pan }) {
+            toast("这个分享已经订阅过了")
+            return
+        }
+        val sub = Sub(text, link.pan, link.pwdId, link.passcode, HashSet())
+        subs.add(sub)
+        Subs.save(this, subs)
+        syncOptChips()
+        io.execute {
+            try {
+                val r = Subs.scan(sub)   // baseline: mark current files as seen, no download
+                Subs.save(this, subs)
+                ui.post {
+                    syncOptChips()
+                    toast("已订阅（当前 " + r.total + " 个文件记为已见），之后新增会自动加入下载")
+                }
+            } catch (e: Exception) {
+                ui.post { toast("订阅已保存；首次扫描失败：" + (e.message ?: "")) }
+            }
+        }
+    }
+
+    private fun scanSubs(all: MutableList<Sub>, only: Sub? = null, silent: Boolean = false) {
+        if (scanning) {
+            if (!silent) toast("正在扫描中…")
+            return
+        }
+        val todo = if (only != null) listOf(only) else all
+        if (todo.isEmpty()) return
+        scanning = true
+        if (!silent) toast("正在扫描订阅…")
+        io.execute {
+            var added = 0
+            var err = ""
+            try {
+                for (sub in todo) {
+                    val r = Subs.scan(sub)
+                    if (r.fresh.isNotEmpty()) {
+                        val arr = JSONArray()
+                        for (n in r.fresh) {
+                            arr.put(JSONObject().apply {
+                                put("fid", n.fid)
+                                put("fid_token", n.fidToken)
+                                put("pdir_fid", n.pdirFid)
+                                put("name", n.name)
+                                put("relpath", n.relpath)
+                                put("size", n.size)
+                            })
+                        }
+                        val i = Intent(this, DownloadService::class.java).apply {
+                            action = DownloadService.ACTION_START
+                            putExtra(DownloadService.EXTRA_FILES, arr.toString())
+                            putExtra(DownloadService.EXTRA_PAN, r.session.pan)
+                            putExtra(DownloadService.EXTRA_PWD_ID, r.session.pwdId)
+                            putExtra(DownloadService.EXTRA_PASSCODE, r.session.passcode)
+                            putExtra(DownloadService.EXTRA_STOKEN, r.session.stoken)
+                        }
+                        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+                        added += r.fresh.size
+                    }
+                }
+            } catch (e: Exception) {
+                err = e.message ?: e.javaClass.simpleName
+            }
+            Subs.save(this, all)
+            KleePrefs.setLastSubScan(this, System.currentTimeMillis())
+            scanning = false
+            ui.post {
+                syncOptChips()
+                if (added > 0) {
+                    toast("订阅发现 " + added + " 个新文件，已加入下载")
+                    switchTab(1)
+                } else if (err.isNotEmpty()) {
+                    toast("扫描失败：" + err)
+                } else if (!silent) {
+                    toast("扫描完成，没有新文件")
+                }
+            }
+        }
     }
 
     private fun isOnMobileOnly(): Boolean {
