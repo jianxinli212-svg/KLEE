@@ -402,15 +402,28 @@ class DownloadService : Service() {
 
     private fun notifyDone(t: DownloadStore.Task) {
         try {
-            val n = NotificationCompat.Builder(this, CHANNEL_DONE)
+            val b = NotificationCompat.Builder(this, CHANNEL_DONE)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("下载完成")
-                .setContentText("${t.name} · 已保存到 ${t.savedPath.ifEmpty { "Download/KLEE" }}")
+                .setContentTitle("下载完成 · " + t.name.take(28))
+                .setContentText("已保存到 " + t.savedPath.ifEmpty { "Download/KLEE" })
                 .setAutoCancel(true)
-                .setContentIntent(openAppIntent("download"))
-                .build()
+                .setContentIntent(openAppIntent("history"))
+            if (t.uri.isNotEmpty()) {
+                try {
+                    val oi = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(Uri.parse(t.uri), mimeOf(t.name))
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    val pi = PendingIntent.getActivity(
+                        this, 500 + (t.id.hashCode() and 0xFF), oi,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    b.addAction(0, "打开文件", pi)
+                } catch (_: Exception) {
+                }
+            }
             val id = NOTIF_DONE_BASE + (t.id.hashCode() and 0x1FF)
-            getSystemService(NotificationManager::class.java).notify(id, n)
+            getSystemService(NotificationManager::class.java).notify(id, b.build())
         } catch (_: Exception) {
         }
     }
@@ -762,7 +775,7 @@ class DownloadService : Service() {
         if (total <= 0) throw FallbackToSingle()
         var segs = parseSegs(t.segState)
         if (segs == null) {
-            val n = SEG_COUNT.toLong()
+            val n = KleePrefs.segCount(this).toLong().coerceIn(2, 16)
             val len = (total + n - 1) / n
             val list = ArrayList<Seg>()
             var st = 0L

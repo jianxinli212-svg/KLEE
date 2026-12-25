@@ -47,7 +47,7 @@
             android:layout_height="34dp"
             android:layout_marginTop="8dp"
             android:background="@drawable/bg_btn_soft"
-            android:text="复制目录路径"
+            android:text="打开下载目录"
             android:textColor="@color/klee_primary" />
     </LinearLayout>
 

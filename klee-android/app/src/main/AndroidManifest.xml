@@ -15,7 +15,7 @@
     <application
         android:allowBackup="true"
         android:icon="@drawable/ic_launcher"
-        android:label="KLEE 手机直下"
+        android:label="KLEE"
         android:supportsRtl="true"
         android:theme="@style/Theme.Klee">
 

@@ -50,17 +50,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pageParse: View
     private lateinit var pageDownload: View
     private lateinit var pageHistory: View
+    private lateinit var pageSettings: View
     private lateinit var tabParse: View
     private lateinit var tabDownload: View
     private lateinit var tabHistory: View
+    private lateinit var tabSettings: View
     private lateinit var tabParseLabel: TextView
     private lateinit var tabDownloadLabel: TextView
     private lateinit var tabHistoryLabel: TextView
+    private lateinit var tabSettingsLabel: TextView
 
     private lateinit var etLink: EditText
     private lateinit var btnParse: TextView
     private lateinit var btnDownload: TextView
     private lateinit var tvStatus: TextView
+    private lateinit var parseGuide: View
     private lateinit var parseTools: View
     private lateinit var etSearch: EditText
     private lateinit var chipAll: TextView
@@ -74,19 +78,25 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnClearSel: TextView
     private lateinit var rvFiles: RecyclerView
 
-    private lateinit var tvDlStats: TextView
     private lateinit var btnPauseAll: TextView
     private lateinit var btnResumeAll: TextView
-    private lateinit var btnClearDone: TextView
     private lateinit var rvTasks: RecyclerView
     private lateinit var tvDlEmpty: TextView
-    private lateinit var chipWifiOnly: TextView
-    private lateinit var chipSpeed: TextView
-    private lateinit var chipOrganize: TextView
-    private lateinit var chipUnzip: TextView
-    private lateinit var chipDir: TextView
-    private lateinit var chipSubs: TextView
+    private lateinit var swWifi: android.widget.Switch
+    private lateinit var swOrg: android.widget.Switch
+    private lateinit var swUnzip: android.widget.Switch
+    private lateinit var tvSetSpeed: TextView
+    private lateinit var tvSetSeg: TextView
+    private lateinit var tvSetDir: TextView
+    private lateinit var tvSetSubs: TextView
+    private lateinit var tvDlSpeed: TextView
+    private lateinit var tvDlSub: TextView
+    private lateinit var tvDlConn: TextView
+    private lateinit var pbTotal: ProgressBar
     private var scanning = false
+    private var syncingSettings = false
+    private val seenDone = HashSet<String>()
+    private var seenDoneInit = false
 
     private lateinit var btnCopyDir: TextView
     private lateinit var rvHistory: RecyclerView
@@ -116,7 +126,7 @@ class MainActivity : AppCompatActivity() {
             }
             KleePrefs.setTreeUri(this, uri.toString())
             KleePrefs.setTreeLabel(this, dirLabel(uri))
-            syncOptChips()
+            syncSettingsUi()
             toast("保存目录已设为：" + KleePrefs.treeLabel(this) + "（新任务生效）")
         }
     }
@@ -131,6 +141,7 @@ class MainActivity : AppCompatActivity() {
 
     private val ticker = object : Runnable {
         override fun run() {
+            checkNewlyDone()
             if (currentTab == 1) refreshTasks()
             ui.postDelayed(this, 500)
         }
@@ -144,6 +155,7 @@ class MainActivity : AppCompatActivity() {
         setupParsePage()
         setupDownloadPage()
         setupHistoryPage()
+        setupSettingsPage()
         setupTabs()
         askPermissions()
         handleTabIntent(intent)
@@ -187,6 +199,7 @@ class MainActivity : AppCompatActivity() {
         btnParse = findViewById(R.id.btnParse)
         btnDownload = findViewById(R.id.btnDownload)
         tvStatus = findViewById(R.id.tvStatus)
+        parseGuide = findViewById(R.id.parseGuide)
         parseTools = findViewById(R.id.parseTools)
         etSearch = findViewById(R.id.etSearch)
         chipAll = findViewById(R.id.chipAll)
@@ -200,23 +213,29 @@ class MainActivity : AppCompatActivity() {
         btnClearSel = findViewById(R.id.btnClearSel)
         rvFiles = findViewById(R.id.rvFiles)
 
-        tvDlStats = findViewById(R.id.tvDlStats)
         btnPauseAll = findViewById(R.id.btnPauseAll)
         btnResumeAll = findViewById(R.id.btnResumeAll)
-        btnClearDone = findViewById(R.id.btnClearDone)
         rvTasks = findViewById(R.id.rvTasks)
         tvDlEmpty = findViewById(R.id.tvDlEmpty)
-        chipWifiOnly = findViewById(R.id.chipWifiOnly)
-        chipSpeed = findViewById(R.id.chipSpeed)
-        chipOrganize = findViewById(R.id.chipOrganize)
-        chipUnzip = findViewById(R.id.chipUnzip)
-        chipDir = findViewById(R.id.chipDir)
-        chipSubs = findViewById(R.id.chipSubs)
+        tvDlSpeed = findViewById(R.id.tvDlSpeed)
+        tvDlSub = findViewById(R.id.tvDlSub)
+        tvDlConn = findViewById(R.id.tvDlConn)
+        pbTotal = findViewById(R.id.pbTotal)
 
         btnCopyDir = findViewById(R.id.btnCopyDir)
         rvHistory = findViewById(R.id.rvHistory)
         tvHistEmpty = findViewById(R.id.tvHistEmpty)
         btnClearHist = findViewById(R.id.btnClearHist)
+        pageSettings = findViewById(R.id.pageSettings)
+        tabSettings = findViewById(R.id.tabSettings)
+        tabSettingsLabel = findViewById(R.id.tabSettingsLabel)
+        swWifi = findViewById(R.id.swWifi)
+        swOrg = findViewById(R.id.swOrg)
+        swUnzip = findViewById(R.id.swUnzip)
+        tvSetSpeed = findViewById(R.id.tvSetSpeed)
+        tvSetSeg = findViewById(R.id.tvSetSeg)
+        tvSetDir = findViewById(R.id.tvSetDir)
+        tvSetSubs = findViewById(R.id.tvSetSubs)
     }
 
     private fun setupParsePage() {
@@ -225,7 +244,6 @@ class MainActivity : AppCompatActivity() {
 
         btnParse.setOnClickListener { doParse() }
         btnDownload.setOnClickListener { startDownload() }
-        chipSubs.setOnClickListener { openSubsDialog() }
         etSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -251,40 +269,48 @@ class MainActivity : AppCompatActivity() {
     private fun setupDownloadPage() {
         rvTasks.layoutManager = LinearLayoutManager(this)
         rvTasks.adapter = taskAdapter
+        rvTasks.itemAnimator = null
         btnPauseAll.setOnClickListener { sendService(DownloadService.ACTION_PAUSE_ALL); toast("已暂停全部") }
         btnResumeAll.setOnClickListener { sendService(DownloadService.ACTION_RESUME_ALL); toast("已继续全部") }
-        btnClearDone.setOnClickListener {
-            sendService(DownloadService.ACTION_CLEAR_DONE)
-            ui.postDelayed({ refreshTasks() }, 200)
+    }
+
+    private fun setupSettingsPage() {
+        swWifi.setOnCheckedChangeListener { _, checked ->
+            if (syncingSettings) return@setOnCheckedChangeListener
+            KleePrefs.setWifiOnly(this, checked)
+            if (!checked) sendService(DownloadService.ACTION_RESUME_ALL)
         }
-        chipWifiOnly.setOnClickListener {
-            val v = !KleePrefs.wifiOnly(this)
-            KleePrefs.setWifiOnly(this, v)
-            syncOptChips()
-            toast(if (v) "已开启仅 Wi-Fi：移动网络下不会开始下载" else "已关闭仅 Wi-Fi")
-            if (!v) sendService(DownloadService.ACTION_RESUME_ALL)
+        swOrg.setOnCheckedChangeListener { _, checked ->
+            if (syncingSettings) return@setOnCheckedChangeListener
+            KleePrefs.setAutoOrganize(this, checked)
         }
-        chipSpeed.setOnClickListener {
+        swUnzip.setOnCheckedChangeListener { _, checked ->
+            if (syncingSettings) return@setOnCheckedChangeListener
+            KleePrefs.setAutoUnzip(this, checked)
+        }
+        findViewById<View>(R.id.rowSpeed).setOnClickListener {
+            val labels = arrayOf("不限", "512 KB/s", "1 MB/s", "2 MB/s", "5 MB/s", "10 MB/s", "20 MB/s")
             val opts = intArrayOf(0, 512, 1024, 2048, 5120, 10240, 20480)
-            val cur = KleePrefs.speedKbps(this)
-            val idx = opts.indexOf(cur).let { if (it < 0) 0 else it }
-            val next = opts[(idx + 1) % opts.size]
-            KleePrefs.setSpeedKbps(this, next)
-            syncOptChips()
+            val cur = opts.indexOf(KleePrefs.speedKbps(this)).let { if (it < 0) 0 else it }
+            AlertDialog.Builder(this).setTitle("下载限速")
+                .setSingleChoiceItems(labels, cur) { d, which ->
+                    KleePrefs.setSpeedKbps(this, opts[which])
+                    syncSettingsUi()
+                    d.dismiss()
+                }.show()
         }
-        chipOrganize.setOnClickListener {
-            val v = !KleePrefs.autoOrganize(this)
-            KleePrefs.setAutoOrganize(this, v)
-            syncOptChips()
-            toast(if (v) "已开启自动归类：新任务按类型存入子文件夹" else "已关闭自动归类")
+        findViewById<View>(R.id.rowSeg).setOnClickListener {
+            val labels = arrayOf("4 线程", "8 线程（推荐）", "16 线程")
+            val opts = intArrayOf(4, 8, 16)
+            val cur = opts.indexOf(KleePrefs.segCount(this)).let { if (it < 0) 1 else it }
+            AlertDialog.Builder(this).setTitle("大文件并发分片（≥8MB 生效）")
+                .setSingleChoiceItems(labels, cur) { d, which ->
+                    KleePrefs.setSegCount(this, opts[which])
+                    syncSettingsUi()
+                    d.dismiss()
+                }.show()
         }
-        chipUnzip.setOnClickListener {
-            val v = !KleePrefs.autoUnzip(this)
-            KleePrefs.setAutoUnzip(this, v)
-            syncOptChips()
-            toast(if (v) "已开启自动解压：下载完成的 .zip 解压到 Download/KLEE/<文件名>/" else "已关闭自动解压")
-        }
-        chipDir.setOnClickListener {
+        findViewById<View>(R.id.rowDir).setOnClickListener {
             val opts = arrayOf("选择自定义文件夹…", "恢复默认目录（Download/KLEE）")
             AlertDialog.Builder(this).setTitle("保存目录").setItems(opts) { _, w ->
                 if (w == 0) {
@@ -296,42 +322,89 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     KleePrefs.setTreeUri(this, "")
                     KleePrefs.setTreeLabel(this, "")
-                    syncOptChips()
+                    syncSettingsUi()
                     toast("已恢复默认保存目录 Download/KLEE")
                 }
             }.show()
         }
-        syncOptChips()
+        findViewById<View>(R.id.rowSubs).setOnClickListener { openSubsDialog() }
+        findViewById<View>(R.id.rowOpenDir).setOnClickListener { openFolder("Download/KLEE") }
+        findViewById<View>(R.id.rowClearDone).setOnClickListener {
+            sendService(DownloadService.ACTION_CLEAR_DONE)
+            ui.postDelayed({ refreshTasks() }, 200)
+            toast("已清除已完成任务")
+        }
+        findViewById<View>(R.id.rowClearHist).setOnClickListener {
+            HistoryStore.clear(this)
+            loadHistory()
+            toast("已清空下载记录（文件仍在手机里）")
+        }
     }
 
-    /** Refresh the three option chips (Wi-Fi / speed limit / auto-organize). */
-    private fun syncOptChips() {
-        val on = ContextCompat.getColor(this, R.color.klee_primary)
-        val off = ContextCompat.getColor(this, R.color.klee_text2)
-        val wifi = KleePrefs.wifiOnly(this)
-        chipWifiOnly.setBackgroundResource(if (wifi) R.drawable.bg_chip_on else R.drawable.bg_chip_off)
-        chipWifiOnly.setTextColor(if (wifi) on else off)
-        val org = KleePrefs.autoOrganize(this)
-        chipOrganize.setBackgroundResource(if (org) R.drawable.bg_chip_on else R.drawable.bg_chip_off)
-        chipOrganize.setTextColor(if (org) on else off)
+    /** Refresh the settings page controls from prefs. */
+    private fun syncSettingsUi() {
+        syncingSettings = true
+        swWifi.isChecked = KleePrefs.wifiOnly(this)
+        swOrg.isChecked = KleePrefs.autoOrganize(this)
+        swUnzip.isChecked = KleePrefs.autoUnzip(this)
         val kb = KleePrefs.speedKbps(this)
-        chipSpeed.text = when {
-            kb <= 0 -> "限速：不限"
-            kb >= 1024 -> "限速：${kb / 1024} MB/s"
-            else -> "限速：$kb KB/s"
+        tvSetSpeed.text = when {
+            kb <= 0 -> "不限"
+            kb >= 1024 -> "${kb / 1024} MB/s"
+            else -> "$kb KB/s"
         }
-        chipSpeed.setBackgroundResource(if (kb > 0) R.drawable.bg_chip_on else R.drawable.bg_chip_off)
-        chipSpeed.setTextColor(if (kb > 0) on else off)
-        val uz = KleePrefs.autoUnzip(this)
-        chipUnzip.setBackgroundResource(if (uz) R.drawable.bg_chip_on else R.drawable.bg_chip_off)
-        chipUnzip.setTextColor(if (uz) on else off)
+        tvSetSeg.text = KleePrefs.segCount(this).toString() + " 线程"
         val tree = KleePrefs.treeUri(this)
-        chipDir.text = if (tree.isEmpty()) "目录：默认" else
-            "目录：" + KleePrefs.treeLabel(this).ifEmpty { "自定义" }
-        chipDir.setBackgroundResource(if (tree.isNotEmpty()) R.drawable.bg_chip_on else R.drawable.bg_chip_off)
-        chipDir.setTextColor(if (tree.isNotEmpty()) on else off)
+        tvSetDir.text = if (tree.isEmpty()) "Download/KLEE" else KleePrefs.treeLabel(this).ifEmpty { "自定义" }
         val subN = Subs.load(this).size
-        chipSubs.text = if (subN > 0) "订阅追更（$subN）" else "订阅追更"
+        tvSetSubs.text = if (subN > 0) "$subN 个订阅" else "未订阅"
+        syncingSettings = false
+    }
+
+    /** Toast + jump to the "已下载" page whenever a task newly reaches done. */
+    private fun checkNewlyDone() {
+        val snap = DownloadStore.snapshot()
+        if (!seenDoneInit) {
+            seenDoneInit = true
+            for (t in snap) if (t.status == "done") seenDone.add(t.id)
+            return
+        }
+        var jumped = false
+        for (t in snap) {
+            if (t.status == "done" && seenDone.add(t.id)) {
+                loadHistory()
+                if (!jumped && currentTab == 1) {
+                    switchTab(2)
+                    jumped = true
+                }
+            }
+        }
+    }
+
+    /** Open the folder containing a saved file (system file manager, or Downloads app fallback). */
+    private fun openFolder(savedPath: String) {
+        try {
+            val tree = KleePrefs.treeUri(this)
+            val uri: Uri = if (savedPath.startsWith("Download/") && savedPath.contains('/')) {
+                val dir = savedPath.substringBeforeLast('/').ifEmpty { "Download/KLEE" }
+                DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:" + dir)
+            } else if (tree.isNotEmpty()) {
+                val t = Uri.parse(tree)
+                DocumentsContract.buildDocumentUriUsingTree(t, DocumentsContract.getTreeDocumentId(t))
+            } else {
+                DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download/KLEE")
+            }
+            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {
+                toast("没有可用的文件管理器")
+            }
+        }
     }
 
     private fun dirLabel(uri: Uri): String {
@@ -373,7 +446,7 @@ class MainActivity : AppCompatActivity() {
                                 if (w == 0) scanSubs(subs, sub) else {
                                     subs.removeAt(which)
                                     Subs.save(this, subs)
-                                    syncOptChips()
+                                    syncSettingsUi()
                                     toast("已删除订阅")
                                 }
                             }.show()
@@ -400,13 +473,13 @@ class MainActivity : AppCompatActivity() {
         val sub = Sub(text, link.pan, link.pwdId, link.passcode, HashSet())
         subs.add(sub)
         Subs.save(this, subs)
-        syncOptChips()
+        syncSettingsUi()
         io.execute {
             try {
                 val r = Subs.scan(sub)   // baseline: mark current files as seen, no download
                 Subs.save(this, subs)
                 ui.post {
-                    syncOptChips()
+                    syncSettingsUi()
                     toast("已订阅（当前 " + r.total + " 个文件记为已见），之后新增会自动加入下载")
                 }
             } catch (e: Exception) {
@@ -461,7 +534,7 @@ class MainActivity : AppCompatActivity() {
             KleePrefs.setLastSubScan(this, System.currentTimeMillis())
             scanning = false
             ui.post {
-                syncOptChips()
+                syncSettingsUi()
                 if (added > 0) {
                     toast("订阅发现 " + added + " 个新文件，已加入下载")
                     switchTab(1)
@@ -488,7 +561,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupHistoryPage() {
         rvHistory.layoutManager = LinearLayoutManager(this)
         rvHistory.adapter = historyAdapter
-        btnCopyDir.setOnClickListener { copyText("Download/KLEE") }
+        btnCopyDir.setOnClickListener { openFolder("Download/KLEE") }
         btnClearHist.setOnClickListener {
             HistoryStore.clear(this)
             loadHistory()
@@ -500,6 +573,7 @@ class MainActivity : AppCompatActivity() {
         tabParse.setOnClickListener { switchTab(0) }
         tabDownload.setOnClickListener { switchTab(1) }
         tabHistory.setOnClickListener { switchTab(2) }
+        tabSettings.setOnClickListener { switchTab(3) }
     }
 
     private fun switchTab(index: Int) {
@@ -507,13 +581,16 @@ class MainActivity : AppCompatActivity() {
         pageParse.visibility = if (index == 0) View.VISIBLE else View.GONE
         pageDownload.visibility = if (index == 1) View.VISIBLE else View.GONE
         pageHistory.visibility = if (index == 2) View.VISIBLE else View.GONE
+        pageSettings.visibility = if (index == 3) View.VISIBLE else View.GONE
         val primary = ContextCompat.getColor(this, R.color.klee_primary)
         val muted = ContextCompat.getColor(this, R.color.klee_text3)
         tabParseLabel.setTextColor(if (index == 0) primary else muted)
         tabDownloadLabel.setTextColor(if (index == 1) primary else muted)
         tabHistoryLabel.setTextColor(if (index == 2) primary else muted)
+        tabSettingsLabel.setTextColor(if (index == 3) primary else muted)
         if (index == 1) refreshTasks()
         if (index == 2) loadHistory()
+        if (index == 3) syncSettingsUi()
     }
 
     private fun askPermissions() {
@@ -538,8 +615,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleTabIntent(intent: Intent?) {
-        if (intent?.getStringExtra(EXTRA_TAB) == "download") {
-            currentTab = 1
+        when (intent?.getStringExtra(EXTRA_TAB)) {
+            "download" -> currentTab = 1
+            "history" -> currentTab = 2
+            "settings" -> currentTab = 3
         }
     }
 
@@ -691,6 +770,7 @@ class MainActivity : AppCompatActivity() {
         btnParse.text = "解析中…"
         tvStatus.text = "解析中…"
         parseTools.visibility = View.GONE
+        parseGuide.visibility = View.GONE
         fileAdapter.setItems(emptyList())
         selected.clear()
         session = null
@@ -722,6 +802,8 @@ class MainActivity : AppCompatActivity() {
                     tvStatus.text = "解析失败：${e.message ?: e.javaClass.simpleName}"
                     btnParse.isEnabled = true
                     btnParse.text = "解析"
+                    parseTools.visibility = View.GONE
+                    parseGuide.visibility = View.VISIBLE
                     updateDownloadButton()
                 }
             }
@@ -772,24 +854,33 @@ class MainActivity : AppCompatActivity() {
         if (snap.isEmpty()) {
             rvTasks.visibility = View.GONE
             tvDlEmpty.visibility = View.VISIBLE
-            tvDlStats.text = "暂无下载任务"
         } else {
             rvTasks.visibility = View.VISIBLE
             tvDlEmpty.visibility = View.GONE
-            val active = snap.count { it.status == "downloading" || it.status == "signing" }
-            val queued = snap.count { it.status == "queued" }
-            val paused = snap.count { it.status == "paused" }
-            val err = snap.count { it.status == "error" }
-            val done = snap.count { it.status == "done" }
-            val speed = snap.sumOf { it.speed }
-            val parts = ArrayList<String>()
-            if (active > 0) parts.add("进行中 $active")
-            if (queued > 0) parts.add("排队 $queued")
-            if (paused > 0) parts.add("暂停 $paused")
-            if (err > 0) parts.add("出错 $err")
-            if (done > 0) parts.add("完成 $done")
-            tvDlStats.text = parts.joinToString(" · ") + if (active > 0) " · ${fmtSpeed(speed)}" else ""
         }
+        val active = snap.count { it.status == "downloading" || it.status == "signing" }
+        val queued = snap.count { it.status == "queued" }
+        val paused = snap.count { it.status == "paused" }
+        val err = snap.count { it.status == "error" }
+        val done = snap.count { it.status == "done" }
+        val speed = snap.filter { it.status == "downloading" || it.status == "signing" }.sumOf { it.speed }
+        tvDlSpeed.text = when {
+            active > 0 -> fmtSpeed(speed)
+            queued > 0 -> "准备中…"
+            else -> "0 B/s"
+        }
+        val parts = ArrayList<String>()
+        if (active > 0) parts.add("进行中 $active")
+        if (queued > 0) parts.add("排队 $queued")
+        if (paused > 0) parts.add("暂停 $paused")
+        if (err > 0) parts.add("出错 $err")
+        if (done > 0) parts.add("完成 $done")
+        tvDlSub.text = if (parts.isEmpty()) "空闲 · 去「解析」页添加任务" else parts.joinToString(" · ")
+        tvDlConn.text = "⚡ " + KleePrefs.segCount(this) + " 线程"
+        val live = snap.filter { it.status != "canceled" && it.status != "error" }
+        val tSize = live.sumOf { if (it.size > 0) it.size else it.done }
+        val tDone = live.sumOf { it.done }
+        pbTotal.progress = if (tSize > 0) ((tDone * 1000) / tSize).toInt().coerceIn(0, 1000) else 0
         taskAdapter.setTasks(snap)
     }
 
@@ -808,6 +899,7 @@ class MainActivity : AppCompatActivity() {
             "cancel" -> sendService(DownloadService.ACTION_CANCEL, t.id)
             "retry" -> sendService(DownloadService.ACTION_RETRY, t.id)
             "open" -> openFile(t.uri, t.name)
+            "folder" -> openFolder(if (t.savedPath.isNotEmpty()) t.savedPath else "Download/KLEE/${t.name}")
             "copypath" -> copyText(if (t.savedPath.isNotEmpty()) t.savedPath else "Download/KLEE/${t.name}")
             "remove" -> {
                 synchronized(DownloadStore.tasks) { DownloadStore.tasks.remove(t) }
@@ -918,17 +1010,18 @@ class MainActivity : AppCompatActivity() {
 
     private inner class TaskAdapter : RecyclerView.Adapter<TaskAdapter.VH>() {
         private var items: List<DownloadStore.Task> = emptyList()
-        private var lastSig = ""
 
         fun setTasks(list: List<DownloadStore.Task>) {
-            val sig = list.map { it.id + ":" + it.status }.joinToString(",")
-            val same = sig == lastSig && items.size == list.size
+            val sameIds = items.size == list.size && items.indices.all { items[it].id == list[it].id }
             items = list
-            if (!same) {
-                lastSig = sig
+            if (!sameIds) {
                 notifyDataSetChanged()
-            } else {
-                for (i in list.indices) notifyItemChanged(i)
+                return
+            }
+            // same task set: rebind visible holders directly — no notify => no blink/flicker
+            for (i in list.indices) {
+                val vh = rvTasks.findViewHolderForAdapterPosition(i) as? VH ?: continue
+                onBindViewHolder(vh, i)
             }
         }
 
@@ -960,7 +1053,7 @@ class MainActivity : AppCompatActivity() {
             h.state.text = when (t.status) {
                 "queued" -> "排队中"
                 "signing" -> "正在签直链…"
-                "downloading" -> "${fmtSpeed(t.speed)} · ${fmtSize(t.done)} / ${fmtSize(t.size)}"
+                "downloading" -> "⚡${KleePrefs.segCount(this@MainActivity)}线程 · ${fmtSpeed(t.speed)} · ${fmtSize(t.done)} / ${fmtSize(t.size)}"
                 "paused" -> "已暂停 · ${fmtSize(t.done)} / ${fmtSize(t.size)}"
                 "done" -> "已完成 · ${fmtSize(t.size)}"
                 "error" -> "出错：${t.error.take(42)}"
@@ -992,14 +1085,14 @@ class MainActivity : AppCompatActivity() {
                 "error" -> {
                     h.a.text = "重试"
                     h.a.setOnClickListener { onTaskAction(t, "retry") }
-                    h.b.text = "复制路径"
-                    h.b.setOnClickListener { onTaskAction(t, "copypath") }
+                    h.b.text = "移除"
+                    h.b.setOnClickListener { onTaskAction(t, "remove") }
                 }
                 "done" -> {
                     h.a.text = "打开文件"
                     h.a.setOnClickListener { onTaskAction(t, "open") }
-                    h.b.text = "复制路径"
-                    h.b.setOnClickListener { onTaskAction(t, "copypath") }
+                    h.b.text = "打开目录"
+                    h.b.setOnClickListener { onTaskAction(t, "folder") }
                 }
                 else -> {
                     h.a.text = "重试"

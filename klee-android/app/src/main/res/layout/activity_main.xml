@@ -22,16 +22,16 @@
             android:layout_height="wrap_content"
             android:text="KLEE"
             android:textColor="@color/klee_primary"
-            android:textSize="21sp"
+            android:textSize="22sp"
             android:textStyle="bold" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
-            android:text="手机直下"
-            android:textColor="@color/klee_text2"
-            android:textSize="13sp" />
+            android:text="网盘分享直下"
+            android:textColor="@color/klee_text3"
+            android:textSize="11sp" />
 
         <TextView
             android:layout_width="0dp"
@@ -60,6 +60,10 @@
         <include
             android:id="@+id/pageHistory"
             layout="@layout/page_history" />
+
+        <include
+            android:id="@+id/pageSettings"
+            layout="@layout/page_settings" />
     </FrameLayout>
 
     <!-- bottom tabs -->
@@ -142,6 +146,31 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="已下载"
+                android:textColor="@color/klee_text3"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/tabSettings"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingTop="5dp"
+            android:paddingBottom="5dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="⚙️"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/tabSettingsLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="设置"
                 android:textColor="@color/klee_text3"
                 android:textSize="10.5sp" />
         </LinearLayout>
