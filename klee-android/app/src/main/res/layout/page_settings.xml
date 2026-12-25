@@ -690,9 +690,19 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:lineSpacingExtra="3dp"
-                android:text="v2.4 · 蒙德炸鱼大王 制作\n夸克 / UC 分享链接直下，不登录网盘、不碰 Cookie"
+                android:text="v2.5 · 蒙德炸鱼大王 制作\n夸克 / UC 分享链接直下，不登录网盘、不碰 Cookie"
                 android:textColor="@color/klee_text2"
                 android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/btnCheckUpdate"
+                style="@style/BtnText"
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_btn_soft"
+                android:text="检查更新"
+                android:textColor="@color/klee_primary" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

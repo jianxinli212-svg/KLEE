@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.app.DownloadManager
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.provider.DocumentsContract
@@ -13,6 +14,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
@@ -36,6 +38,8 @@ import androidx.recyclerview.widget.RecyclerView
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -90,6 +94,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvSetDir: TextView
     private lateinit var tvSetSubs: TextView
     private lateinit var tvSetRemote: TextView
+    private lateinit var btnCheckUpdate: TextView
     private lateinit var tvDlSpeed: TextView
     private lateinit var tvDlSub: TextView
     private lateinit var tvDlConn: TextView
@@ -242,6 +247,7 @@ class MainActivity : AppCompatActivity() {
         tvSetDir = findViewById(R.id.tvSetDir)
         tvSetSubs = findViewById(R.id.tvSetSubs)
         tvSetRemote = findViewById(R.id.tvSetRemote)
+        btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
     }
 
     private fun setupParsePage() {
@@ -349,6 +355,83 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, RemoteActivity::class.java))
         }
         findViewById<View>(R.id.rowTutorial).setOnClickListener { showTutorial(0) }
+        btnCheckUpdate.setOnClickListener { checkUpdate() }
+    }
+
+    /** Check GitHub Releases for a newer Android APK and install it via DownloadManager. */
+    private fun checkUpdate() {
+        btnCheckUpdate.text = "正在检查更新…"
+        btnCheckUpdate.isEnabled = false
+        io.execute {
+            try {
+                val conn = (URL("https://api.github.com/repos/jianxinli212-svg/KLEE/releases/latest")
+                    .openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 10000
+                    setRequestProperty("User-Agent", "KLEE-Android")
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val j = JSONObject(body)
+                val assets = j.optJSONArray("assets") ?: JSONArray()
+                var apkUrl = ""
+                var apkVer = ""
+                for (i in 0 until assets.length()) {
+                    val a = assets.optJSONObject(i) ?: continue
+                    val n = a.optString("name")
+                    if (n.startsWith("KLEE-Android-") && n.endsWith(".apk")) {
+                        apkUrl = a.optString("browser_download_url")
+                        apkVer = Regex("v([0-9]+(?:\\.[0-9]+)*)").find(n)?.groupValues?.get(1) ?: ""
+                        break
+                    }
+                }
+                val cur = try {
+                    packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+                } catch (_: Exception) {
+                    ""
+                }
+                ui.post {
+                    btnCheckUpdate.text = "检查更新"
+                    btnCheckUpdate.isEnabled = true
+                    if (apkUrl.isEmpty() || apkVer.isEmpty()) {
+                        toast("没找到可用的更新包")
+                        return@post
+                    }
+                    if (verGt(apkVer, cur)) {
+                        AlertDialog.Builder(this)
+                            .setTitle("发现新版本 v$apkVer（当前 v$cur）")
+                            .setMessage("将下载 KLEE-Android-v$apkVer.apk 到「下载」文件夹，完成后点通知安装（首次需允许「安装未知应用」）。")
+                            .setPositiveButton("下载并安装") { _, _ -> downloadApk(apkUrl, apkVer) }
+                            .setNegativeButton("取消", null)
+                            .show()
+                    } else {
+                        toast("已是最新版本（v$cur）")
+                    }
+                }
+            } catch (_: Exception) {
+                ui.post {
+                    btnCheckUpdate.text = "检查更新"
+                    btnCheckUpdate.isEnabled = true
+                    toast("检查更新失败：网络不可用或 GitHub 暂不可达")
+                }
+            }
+        }
+    }
+
+    private fun downloadApk(url: String, ver: String) {
+        try {
+            val dm = getSystemService(DownloadManager::class.java)
+            val req = DownloadManager.Request(Uri.parse(url))
+                .setTitle("KLEE v$ver 更新包")
+                .setDescription("下载完成后点通知安装")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "KLEE-Android-v$ver.apk")
+                .setMimeType("application/vnd.android.package-archive")
+            dm.enqueue(req)
+            toast("已开始下载 KLEE-Android-v$ver.apk，完成后在通知栏点击安装")
+        } catch (_: Exception) {
+            toast("下载失败，请手动到 GitHub 下载")
+        }
     }
 
     /** 5-step first-run tutorial, also reachable from Settings. */
