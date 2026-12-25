@@ -609,3 +609,162 @@ select.input { cursor: pointer; }
   .tut-body { min-height: 0; max-height: 62vh; overflow-y: auto; }
   .tut-hint { display: none; }
 }
+
+/* ---------- visual & motion polish (v1.10.4) ---------- */
+:root {
+  --ease-spring: cubic-bezier(0.34, 1.42, 0.64, 1);
+  --accent-warm: oklch(72% 0.16 52);
+}
+
+/* 1. Topbar breathing room & hierarchy */
+.topbar { gap: 12px; padding: 0 12px 0 16px; }
+.brand { gap: 10px; }
+.brand-txt { display: flex; flex-direction: column; justify-content: center; gap: 3px; flex: none; }
+.brand-mark { font-size: 20px; line-height: 1; letter-spacing: 0.12em; }
+.brand-sub { font-size: 9px; line-height: 1; letter-spacing: 0.16em; color: var(--text-3); margin: 0; }
+.brand-ico { width: 38px; height: 38px; border-radius: 11px; }
+.spark-wrap { transition: opacity .35s var(--ease), width .35s var(--ease), margin .35s var(--ease); }
+.spark-wrap.idle { opacity: 0; width: 0; margin-right: -12px; pointer-events: none; overflow: hidden; }
+.brand-credit {
+  flex: none; font-size: 10.5px; color: var(--text-3); letter-spacing: 0.03em;
+  padding-left: 12px; border-left: 1px solid var(--line);
+}
+
+.topbar .link-field { position: relative !important; }
+.topbar .link-field > svg.link-ico {
+  position: absolute !important; left: 12px !important; top: 50%; margin: 0 !important;
+  transform: translateY(-50%); z-index: 2; pointer-events: none;
+  transition: color .2s var(--ease);
+}
+.topbar .link-field:focus-within > svg.link-ico { color: var(--accent); }
+.link-field input { box-shadow: inset 0 1px 2px oklch(45% 0.04 45 / .05); }
+.link-field input:focus { box-shadow: 0 0 0 4px color-mix(in oklch, var(--accent) 13%, transparent); }
+
+/* 2. Pane head separation: meta vs actions */
+.pane-head-right { gap: 14px; }
+.pane-meta {
+  margin-left: 2px; padding-left: 12px; border-left: 1px solid var(--line);
+  font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums;
+}
+
+/* 3. Spring micro-interactions on controls */
+.btn-primary, .btn-ghost, .icon-btn, .chip, .tut-tab, .win-btn, .task-actions button {
+  transition: background .18s var(--ease), color .18s var(--ease),
+              border-color .18s var(--ease), box-shadow .22s var(--ease),
+              transform .22s var(--ease-spring);
+}
+.btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 14px color-mix(in oklch, var(--accent) 30%, transparent);
+}
+.btn-primary:active:not(:disabled) { transform: scale(0.965); box-shadow: 0 1px 4px color-mix(in oklch, var(--accent) 20%, transparent); }
+.btn-ghost:active, .icon-btn:active, .chip:active, .win-btn:active { transform: scale(0.95); }
+.icon-btn { border-radius: 10px; }
+
+/* 4. Task cards: lighter depth, lift on hover, warm progress, subtle actions */
+.task {
+  border-color: color-mix(in oklch, var(--line) 85%, transparent);
+  box-shadow: 0 1px 2px oklch(45% 0.04 45 / .045);
+  transition: border-color .22s var(--ease), box-shadow .26s var(--ease), transform .26s var(--ease);
+}
+.task:hover {
+  border-color: color-mix(in oklch, var(--accent) 26%, var(--line));
+  box-shadow: 0 5px 16px oklch(50% 0.08 45 / .07);
+  transform: translateY(-1px);
+}
+.shards { position: relative; height: 19px; gap: 2px; margin-bottom: 3px; }
+.shard { border-radius: 2.5px; }
+.shard i { border-radius: 2.5px; transition: height .48s var(--ease), background .3s var(--ease); }
+.shards::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -5px; height: 2px; border-radius: 99px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-warm));
+  transform-origin: left center; transform: scaleX(var(--p, 0));
+  transition: transform .5s var(--ease); opacity: .8; pointer-events: none;
+}
+.task[data-status="done"] .shards::after {
+  background: linear-gradient(90deg, var(--accent), var(--accent-warm)); opacity: .85;
+}
+.task[data-status="done"] .shard i {
+  background: linear-gradient(180deg, var(--accent-2), var(--accent));
+}
+.task[data-status="paused"] .shard i { background: color-mix(in oklch, var(--text-3) 75%, var(--bg-inset)); }
+
+.task-actions { gap: 4px; margin-top: -2px; }
+.task-actions button {
+  background: transparent; border-color: transparent; border-radius: 8px;
+  padding: 4px 10px; font-size: 11.5px; color: var(--text-2); font-weight: 400;
+}
+.task-actions button:hover { border-color: transparent; background: var(--accent-soft); color: var(--accent); }
+.task-actions button[data-act="pause"],
+.task-actions button[data-act="resume"],
+.task-actions button[data-act="reveal"] { color: var(--accent); font-weight: 600; }
+.task-actions button[data-act="pause"]:hover,
+.task-actions button[data-act="resume"]:hover,
+.task-actions button[data-act="reveal"]:hover { background: var(--accent-soft); }
+.task-actions button[data-act="remove"]:hover,
+.task-actions button[data-act="cancel"]:hover {
+  background: color-mix(in oklch, var(--err) 10%, transparent); color: var(--err);
+}
+
+@keyframes doneGlow {
+  0% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--accent) 38%, transparent), 0 0 0 0 color-mix(in oklch, var(--accent-warm) 0%, transparent); border-color: var(--accent); }
+  40% { box-shadow: 0 0 0 5px color-mix(in oklch, var(--accent) 16%, transparent), 0 8px 24px color-mix(in oklch, var(--accent) 14%, transparent); }
+  100% { box-shadow: 0 0 0 14px transparent, 0 1px 2px transparent; border-color: var(--line); }
+}
+.task.done-flash { animation: doneGlow 1.15s var(--ease); }
+
+/* 5. Modal smooth close (in addition to rise-in) */
+.modal-mask { transition: opacity .18s var(--ease); }
+.modal { transition: transform .2s var(--ease), opacity .18s var(--ease); }
+.modal-mask.closing { opacity: 0; pointer-events: none; }
+.modal-mask.closing .modal { animation: none; opacity: 0; transform: translateY(10px) scale(.985); }
+
+/* 6. Tutorial directional slide */
+@keyframes tutInRight { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+@keyframes tutInLeft { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: none; } }
+.tut-slide.from-right { animation: tutInRight .24s var(--ease); }
+.tut-slide.from-left { animation: tutInLeft .24s var(--ease); }
+
+/* 7. Skeleton shimmer during parsing */
+.skel-wrap { padding: 10px 10px 16px; display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
+.skel-row {
+  position: relative; overflow: hidden;
+  display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; border-radius: 8px;
+  animation: fade .25s var(--ease);
+}
+.skel-row i { display: block; background: var(--bg-inset); border-radius: 5px; flex: none; }
+.skel-row .sk-cb { width: 14px; height: 14px; border-radius: 4px; }
+.skel-row .sk-ic { width: 16px; height: 16px; }
+.skel-row .sk-t { height: 11px; }
+.skel-row .sk-s { height: 10px; width: 76px; margin-left: auto; }
+.skel-row .w40 { width: 40%; } .skel-row .w50 { width: 50%; } .skel-row .w55 { width: 55%; }
+.skel-row .w60 { width: 60%; } .skel-row .w70 { width: 70%; } .skel-row .w75 { width: 75%; } .skel-row .w85 { width: 85%; }
+.skel-row::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent 0%, oklch(99.5% 0.008 82 / .9) 50%, transparent 100%);
+  transform: translateX(-100%); animation: skShimmer 1.45s ease-in-out infinite;
+}
+@keyframes skShimmer { 0% { transform: translateX(-100%); } 65%, 100% { transform: translateX(100%); } }
+
+/* 8. Gentle idle float on the empty-state clover */
+.empty-clover img { animation: cloverFloat 5.6s ease-in-out infinite; }
+@keyframes cloverFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
+/* File rows: soft stagger-in on first paint */
+@keyframes rowIn { from { opacity: 0; transform: translateX(-4px); } to { opacity: 1; transform: none; } }
+.file-list:not([hidden]) .frow { animation: rowIn .24s var(--ease) backwards; }
+.spark-wrap {
+  background: var(--bg-inset); border: 1px solid var(--line);
+  border-radius: 8px; padding: 4px 6px; width: 104px; height: 32px;
+}
+.spark-wrap.idle { width: 0; padding: 0; border-color: transparent; }
+.file-list:not([hidden]) .frow:nth-child(1) { animation-delay: 0ms; }
+.file-list:not([hidden]) .frow:nth-child(2) { animation-delay: 18ms; }
+.file-list:not([hidden]) .frow:nth-child(3) { animation-delay: 36ms; }
+.file-list:not([hidden]) .frow:nth-child(4) { animation-delay: 54ms; }
+.file-list:not([hidden]) .frow:nth-child(5) { animation-delay: 72ms; }
+.file-list:not([hidden]) .frow:nth-child(6) { animation-delay: 90ms; }
+.file-list:not([hidden]) .frow:nth-child(n+7) { animation-delay: 105ms; }

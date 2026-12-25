@@ -13,9 +13,10 @@
   <header class="topbar">
     <div class="brand">
       <img class="brand-ico" src="/icon.png?v=15" alt="KLEE">
-      <span class="brand-mark">KLEE</span>
-      <span class="brand-sub">QUARK&nbsp;ENGINE</span>
-      <span class="brand-by">蒙德炸鱼大王 制作</span>
+      <div class="brand-txt">
+        <span class="brand-mark">KLEE</span>
+        <span class="brand-sub">QUARK ENGINE</span>
+      </div>
     </div>
     <div class="spark-wrap" id="sparkWrap" title="最近 60 秒下载速度">
       <svg class="spark" id="spark" viewBox="0 0 96 26" preserveAspectRatio="none" aria-hidden="true">
@@ -113,7 +114,16 @@
           <div class="empty-tags mono">
             <span>免登录</span><span>不限大小</span><span>多直链加速</span>
           </div>
-          <div class="empty-ver mono">KLEE v1.10.3 · 蒙德炸鱼大王 制作</div>
+          <div class="empty-ver mono">KLEE v1.10.4 · 蒙德炸鱼大王 制作</div>
+        </div>
+        <div class="skel-wrap" id="skelWrap" hidden aria-hidden="true">
+          <div class="skel-row"><i class="sk-cb"></i><i class="sk-ic"></i><i class="sk-t w70"></i><i class="sk-s"></i></div>
+          <div class="skel-row"><i class="sk-cb"></i><i class="sk-ic"></i><i class="sk-t w55"></i><i class="sk-s"></i></div>
+          <div class="skel-row"><i class="sk-cb"></i><i class="sk-ic"></i><i class="sk-t w85"></i><i class="sk-s"></i></div>
+          <div class="skel-row"><i class="sk-cb"></i><i class="sk-ic"></i><i class="sk-t w60"></i><i class="sk-s"></i></div>
+          <div class="skel-row"><i class="sk-cb"></i><i class="sk-ic"></i><i class="sk-t w40"></i><i class="sk-s"></i></div>
+          <div class="skel-row"><i class="sk-cb"></i><i class="sk-ic"></i><i class="sk-t w75"></i><i class="sk-s"></i></div>
+          <div class="skel-row"><i class="sk-cb"></i><i class="sk-ic"></i><i class="sk-t w50"></i><i class="sk-s"></i></div>
         </div>
         <div class="file-list" id="fileList" hidden></div>
       </div>
@@ -159,6 +169,7 @@
     <div class="stat mono" id="statDone">已下 0 B</div>
     <div class="stat-spacer"></div>
     <div class="stat mono stat-dest" id="statDest"></div>
+    <span class="brand-credit">蒙德炸鱼大王 制作</span>
   </footer>
 </div>
 
@@ -274,7 +285,7 @@
         <div class="ext-row">
           <span class="switch-text">
             <span class="field-label">版本更新</span>
-            <span class="field-sub" id="updText">当前 v1.10.3</span>
+            <span class="field-sub" id="updText">当前 v1.10.4</span>
           </span>
           <span class="row-right">
             <button class="btn-ghost btn-sm" id="checkUpdBtn" type="button">检查更新</button>
@@ -385,7 +396,7 @@
           <div id="selfTestResult" class="upd-notes" hidden></div>
         </div>
       </details>
-      <p class="hint ver-line">KLEE v1.10.3 · 蒙德炸鱼大王 制作</p>
+      <p class="hint ver-line">KLEE v1.10.4 · 蒙德炸鱼大王 制作</p>
     </div>
     <div class="modal-foot">
       <button class="btn-ghost btn-quit" id="quitBtn" type="button">退出 KLEE</button>

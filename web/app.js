@@ -63,7 +63,7 @@ const els = {
   helpBtn: $('helpBtn'), helpFromSettingsBtn: $('helpFromSettingsBtn'),
   tutMask: $('tutMask'), tutClose: $('tutClose'), tutTabs: $('tutTabs'),
   tutSlides: $('tutSlides'), tutDots: $('tutDots'), tutPrev: $('tutPrev'), tutNext: $('tutNext'),
-  toast: $('toast'),
+  skelWrap: $('skelWrap'), toast: $('toast'),
 };
 
 const state = {
@@ -220,6 +220,7 @@ async function doParse() {
   const segs = extractShareSegments(text);
   if (!segs.length) return;
   els.parseBtn.disabled = true;
+  showParseSkeleton(true);
   let okN = 0;
   const errs = [];
   let lastIdx = -1;
@@ -249,6 +250,7 @@ async function doParse() {
   }
   els.parseBtn.disabled = false;
   els.parseBtn.textContent = '解析';
+  showParseSkeleton(false);
   if (okN) {
     activateShare(lastIdx >= 0 ? lastIdx : state.shareIdx);
     if (segs.length > 1) els.linkInput.value = '';
@@ -642,7 +644,11 @@ function createTaskEl(t) {
 }
 
 function updateTaskEl(el, t) {
-  if (el.dataset.status !== t.status) el.dataset.status = t.status;
+  const prevSt = el.dataset.status;
+  if (prevSt !== t.status) el.dataset.status = t.status;
+  if (t.status === 'done' && prevSt && prevSt !== 'done') {
+    el.classList.remove('done-flash'); void el.offsetWidth; el.classList.add('done-flash');
+  }
   const stText = {
     queued: '排队中', signing: '签发直链 ' + t.links + '/' + t.nslots,
     downloading: t.limited ? '下载中 · 限速' : '下载中',
@@ -659,6 +665,8 @@ function updateTaskEl(el, t) {
   }
 
   const pct = (t.progress || 0) * 100;
+  const shBox = el.querySelector('.shards');
+  if (shBox) shBox.style.setProperty('--p', (t.progress || 0).toFixed(4));
   el.querySelector('.t-pct').textContent = pct >= 99.95 ? '100%' : pct.toFixed(1) + '%';
   el.querySelector('.t-amt').textContent = fmtSize(t.bytes_done) + ' / ' + fmtSize(t.size);
   const speedEl = el.querySelector('.t-speed');
@@ -768,6 +776,7 @@ function updateStats(st) {
   els.statSpeed.textContent = st.speed > 0 ? fmtSpeed(st.speed) : '0.00 MB/s';
   els.statSpeed.parentElement.classList.toggle('idle', !(st.active > 0));
   els.pulseDot.classList.toggle('on', st.active > 0);
+  if (els.sparkWrap) els.sparkWrap.classList.toggle('idle', !(st.active > 0));
   els.statActive.textContent = '活动 ' + st.active;
   els.statLinks.textContent = '直链 ' + st.links;
   els.statConns.textContent = '连接 ' + st.conns;
@@ -797,15 +806,16 @@ function renderSpark() {
     els.sparkWrap.title = '最近 60 秒速度（暂无下载）';
     return;
   }
+  const span = n < 12 ? (n - 1) : 59;
   const pts = [];
   for (let i = 0; i < n; i++) {
-    const x = (i / 59) * W;
+    const x = (i / span) * W;
     const y = H - PAD - (speedHist[i] / mx) * (H - PAD * 2);
     pts.push(x.toFixed(1) + ' ' + y.toFixed(1));
   }
   const line = 'M' + pts.join(' L');
   els.sparkLine.setAttribute('d', line);
-  els.sparkFill.setAttribute('d', line + ' L' + ((n - 1) / 59 * W).toFixed(1) + ' ' + H + ' L0 ' + H + ' Z');
+  els.sparkFill.setAttribute('d', line + ' L' + W + ' ' + H + ' L0 ' + H + ' Z');
   els.sparkWrap.title = '最近 60 秒速度 · 当前 ' + fmtSpeed(speedHist[n - 1]) + ' · 峰值 ' + fmtSpeed(mx);
 }
 
@@ -907,11 +917,11 @@ async function openSettings() {
     els.setWatchdog.checked = s.watchdog !== false;
     refreshRemoteUrl();
     applyUiScale(s.ui_scale || 100);
-    els.settingsMask.hidden = false;
+    openModalSmooth(els.settingsMask);
     els.setDest.focus();
   } catch (_) {}
 }
-function closeSettings() { els.settingsMask.hidden = true; }
+function closeSettings() { closeModalSmooth(els.settingsMask); }
 
 els.settingsBtn.addEventListener('click', openSettings);
 els.settingsClose.addEventListener('click', closeSettings);
@@ -923,9 +933,9 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !els.histMask.hidden) { closeHistory(); return; }
   if (e.key === 'Escape' && !els.extMask.hidden) { closeExt(); return; }
   if (e.key === 'Escape' && !els.settingsMask.hidden) { closeSettings(); return; }
-  if (e.key === 'Escape' && !els.linkMask.hidden) { els.linkMask.hidden = true; return; }
-  if (e.key === 'Escape' && !els.gSearchMask.hidden) { els.gSearchMask.hidden = true; return; }
-  if (e.key === 'Escape' && !els.subMask.hidden) { els.subMask.hidden = true; return; }
+  if (e.key === 'Escape' && !els.linkMask.hidden) { closeModalSmooth(els.linkMask); return; }
+  if (e.key === 'Escape' && !els.gSearchMask.hidden) { closeModalSmooth(els.gSearchMask); return; }
+  if (e.key === 'Escape' && !els.subMask.hidden) { closeModalSmooth(els.subMask); return; }
   const tag = (e.target && e.target.tagName || '').toLowerCase();
   const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
   if (!typing && e.key === 'Backspace' && state.crumbs.length && !isSearching()) {
@@ -1092,10 +1102,10 @@ els.quitBtn.addEventListener('click', openQuitDialog);
 /* ---------- close dialog: 退出 KLEE 还是隐藏到托盘 ---------- */
 function openQuitDialog() {
   closeSettings();
-  els.quitMask.hidden = false;
+  openModalSmooth(els.quitMask);
   try { els.quitTray.focus(); } catch (_) {}
 }
-function closeQuitDialog() { els.quitMask.hidden = true; }
+function closeQuitDialog() { closeModalSmooth(els.quitMask); }
 els.quitClose.addEventListener('click', closeQuitDialog);
 els.quitCancel.addEventListener('click', closeQuitDialog);
 els.quitMask.addEventListener('click', (e) => { if (e.target === els.quitMask) closeQuitDialog(); });
@@ -1118,13 +1128,13 @@ function resetHistClearBtn() {
   els.histClear.textContent = '清空历史';
 }
 async function openHistory() {
-  els.histMask.hidden = false;
+  openModalSmooth(els.histMask);
   els.histSearch.value = '';
   resetHistClearBtn();
   await loadHistory();
   try { els.histSearch.focus(); } catch (_) {}
 }
-function closeHistory() { els.histMask.hidden = true; }
+function closeHistory() { closeModalSmooth(els.histMask); }
 async function loadHistory() {
   try {
     const r = await fetch('/api/history');
@@ -1251,12 +1261,12 @@ els.installExtBtn.addEventListener('click', async () => {
     els.extState.textContent = '扩展文件已释放成功' +
       (j.dir_opened ? '，并已打开所在文件夹' : '') +
       (j.opened ? '、Edge 扩展页' : '') + '。';
-    els.extMask.hidden = false;
+    openModalSmooth(els.extMask);
   } catch (_) {
     toast('操作失败', 'err');
   }
 });
-function closeExt() { els.extMask.hidden = true; }
+function closeExt() { closeModalSmooth(els.extMask); }
 els.extClose.addEventListener('click', closeExt);
 els.extDone.addEventListener('click', closeExt);
 els.extMask.addEventListener('click', (e) => { if (e.target === els.extMask) closeExt(); });
@@ -1360,7 +1370,7 @@ async function openLinkDialog(tid) {
   state.linkFormat = 'aria2';
   els.linkFormats.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.dataset.fmt === 'aria2'));
   els.linkText.value = '正在读取直链…';
-  els.linkMask.hidden = false;
+  openModalSmooth(els.linkMask);
   await loadLinkText();
 }
 async function loadLinkText() {
@@ -1380,8 +1390,8 @@ els.linkFormats.addEventListener('click', (e) => {
   els.linkFormats.querySelectorAll('.chip').forEach((x) => x.classList.toggle('active', x === c));
   loadLinkText();
 });
-els.linkClose.addEventListener('click', () => { els.linkMask.hidden = true; });
-els.linkMask.addEventListener('click', (e) => { if (e.target === els.linkMask) els.linkMask.hidden = true; });
+els.linkClose.addEventListener('click', () => { closeModalSmooth(els.linkMask); });
+els.linkMask.addEventListener('click', (e) => { if (e.target === els.linkMask) closeModalSmooth(els.linkMask); });
 els.linkCopy.addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(els.linkText.value); toast('已复制到剪贴板', 'ok'); }
   catch (_) { els.linkText.select(); document.execCommand('copy'); toast('已复制', 'ok'); }
@@ -1462,7 +1472,7 @@ els.selfTestBtn.addEventListener('click', async () => {
 });
 
 function openGlobalSearch() {
-  els.gSearchMask.hidden = false;
+  openModalSmooth(els.gSearchMask);
   els.gSearchInput.value = '';
   renderGlobalSearch('');
   setTimeout(() => els.gSearchInput.focus(), 30);
@@ -1495,15 +1505,15 @@ function renderGlobalSearch(q) {
   els.gSearchNote.textContent = '找到 ' + out.length + ' 条结果';
 }
 els.gSearchBtn.addEventListener('click', openGlobalSearch);
-els.gSearchClose.addEventListener('click', () => { els.gSearchMask.hidden = true; });
-els.gSearchDone.addEventListener('click', () => { els.gSearchMask.hidden = true; });
+els.gSearchClose.addEventListener('click', () => { closeModalSmooth(els.gSearchMask); });
+els.gSearchDone.addEventListener('click', () => { closeModalSmooth(els.gSearchMask); });
 els.gSearchInput.addEventListener('input', () => renderGlobalSearch(els.gSearchInput.value));
 els.gSearchList.addEventListener('click', async (e) => {
   const row = e.target.closest('.hist-row');
   if (!row) return;
   if (row.dataset.gs === 'share') {
     activateShare(Number(row.dataset.idx));
-    els.gSearchMask.hidden = true;
+    closeModalSmooth(els.gSearchMask);
   } else if (row.dataset.gs === 'hist') {
     await fetch('/api/history/reveal', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1534,7 +1544,7 @@ els.setRemote.addEventListener('change', async () => {
 });
 
 async function openSubs() {
-  els.subMask.hidden = false;
+  openModalSmooth(els.subMask);
   await renderSubs();
 }
 async function renderSubs() {
@@ -1552,9 +1562,9 @@ async function renderSubs() {
   } catch (_) { els.subList.innerHTML = ''; }
 }
 els.subBtn.addEventListener('click', openSubs);
-els.subClose.addEventListener('click', () => { els.subMask.hidden = true; });
-els.subDone.addEventListener('click', () => { els.subMask.hidden = true; });
-els.subMask.addEventListener('click', (e) => { if (e.target === els.subMask) els.subMask.hidden = true; });
+els.subClose.addEventListener('click', () => { closeModalSmooth(els.subMask); });
+els.subDone.addEventListener('click', () => { closeModalSmooth(els.subMask); });
+els.subMask.addEventListener('click', (e) => { if (e.target === els.subMask) closeModalSmooth(els.subMask); });
 els.subAddBtn.addEventListener('click', async () => {
   const text = els.subInput.value.trim();
   if (!text) return;
@@ -1628,9 +1638,14 @@ let tutStep = 0;
 function setTutStep(i) {
   const tabs = Array.from(els.tutTabs.querySelectorAll('.tut-tab'));
   const max = tabs.length - 1;
+  const prevStep = tutStep;
   tutStep = Math.max(0, Math.min(max, i));
   tabs.forEach((b, idx) => b.classList.toggle('active', idx === tutStep));
-  els.tutSlides.querySelectorAll('.tut-slide').forEach((s, idx) => { s.hidden = idx !== tutStep; });
+  els.tutSlides.querySelectorAll('.tut-slide').forEach((s, idx) => {
+    s.hidden = idx !== tutStep;
+    s.classList.remove('from-left', 'from-right');
+    if (!s.hidden) s.classList.add(idx > prevStep ? 'from-right' : (idx < prevStep ? 'from-left' : ''));
+  });
   els.tutDots.innerHTML = tabs.map((_, idx) =>
     '<button type="button" class="tut-dot' + (idx === tutStep ? ' active' : '') + '" data-dot="' + idx + '" tabindex="-1"></button>'
   ).join('');
@@ -1640,12 +1655,12 @@ function setTutStep(i) {
 }
 
 function openTutorial(step) {
-  els.tutMask.hidden = false;
+  openModalSmooth(els.tutMask);
   setTutStep(typeof step === 'number' ? step : 0);
 }
 
 function closeTutorial() {
-  els.tutMask.hidden = true;
+  closeModalSmooth(els.tutMask);
   try { localStorage.setItem(TUT_KEY, '1'); } catch (_) {}
 }
 
@@ -1673,3 +1688,35 @@ setTimeout(() => {
     if (!localStorage.getItem(TUT_KEY) && !location.search.includes('no_tut=1')) openTutorial(0);
   } catch (_) {}
 }, 650);
+
+
+/* ---------- visual polish: smooth modal transitions & parse skeleton ---------- */
+function openModalSmooth(mask) {
+  if (!mask) return;
+  if (mask._ct) { clearTimeout(mask._ct); mask._ct = null; }
+  mask.classList.remove('closing');
+  mask.hidden = false;
+}
+
+function closeModalSmooth(mask) {
+  if (!mask || mask.hidden) return;
+  if (mask._ct) { clearTimeout(mask._ct); mask._ct = null; }
+  mask.classList.add('closing');
+  mask._ct = setTimeout(() => {
+    mask.hidden = true;
+    mask.classList.remove('closing');
+    mask._ct = null;
+  }, 170);
+}
+
+function showParseSkeleton(show) {
+  if (!els.skelWrap) return;
+  if (show) {
+    els.skelWrap.hidden = false;
+    els.srcEmpty.hidden = true;
+    if (!state.parsed) els.fileList.hidden = true;
+  } else {
+    els.skelWrap.hidden = true;
+    if (!state.parsed) els.srcEmpty.hidden = false;
+  }
+}
