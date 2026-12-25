@@ -226,6 +226,27 @@ def _gdiplus():
     return _gp["ready"]
 
 
+def _warmup_done_popup():
+    """Pre-init GDI+, decode the Klee PNG once and cache the font family on the tray
+    UI thread so the first (and every later) popup shows with no cold-start lag."""
+    try:
+        if not _gdiplus():
+            return
+        G = _gp["G"]
+        fam = P()
+        if G.GdipCreateFontFamilyFromName("Microsoft YaHei UI", None, ctypes.byref(fam)) != 0:
+            G.GdipCreateFontFamilyFromName("Microsoft YaHei", None, ctypes.byref(fam))
+        if fam:
+            _gp["fam"] = fam
+        path = _tray.get("popup_img") or ""
+        if path and os.path.isfile(path):
+            bmp = P()
+            if G.GdipCreateBitmapFromFile(path, ctypes.byref(bmp)) == 0 and bmp:
+                _gp["bmp"] = bmp
+    except Exception as e:
+        _log("popup warmup note: %r" % (e,))
+
+
 def _premultiply(bits_addr, n):
     arr = (ctypes.c_ubyte * n).from_address(bits_addr)
     for i in range(0, n, 4):
@@ -238,8 +259,11 @@ def _premultiply(bits_addr, n):
 
 def _render_done_popup(hwnd):
     path = _tray.get("popup_img") or ""
-    if not _gdiplus() or not os.path.isfile(path):
+    if not _gdiplus() or not (_gp.get("bmp") or os.path.isfile(path)):
         raise RuntimeError("popup assets missing")
+    if not _gp.get("fam") and not _gp.get("warmup"):
+        _gp["warmup"] = True
+        _warmup_done_popup()
     G = _gp["G"]
     W, H = POPUP_W, POPUP_H
 
@@ -316,16 +340,24 @@ def _render_done_popup(hwnd):
         stroke(card, 0xF2E7A98F, 1.4)
         G.GdipDeletePath(card)
 
-        # Klee picture (transparent PNG)
-        bmp = P()
-        if G.GdipCreateBitmapFromFile(path, ctypes.byref(bmp)) == 0 and bmp:
+        # Klee picture (transparent PNG, cached at warmup)
+        bmp = _gp.get("bmp")
+        if bmp:
             G.GdipDrawImageRectI(graphics, bmp, 18, 4 + (H - 26 - 170) // 2, 170, 170)
-            G.GdipDisposeImage(bmp)
+        else:
+            bmp = P()
+            if G.GdipCreateBitmapFromFile(path, ctypes.byref(bmp)) == 0 and bmp:
+                G.GdipDrawImageRectI(graphics, bmp, 18, 4 + (H - 26 - 170) // 2, 170, 170)
+                G.GdipDisposeImage(bmp)
 
         def text(txt, x, y, w, h, size, style, color, ellipsis=False):
-            fam = P()
-            if G.GdipCreateFontFamilyFromName("Microsoft YaHei UI", None, ctypes.byref(fam)) != 0:
-                G.GdipCreateFontFamilyFromName("Microsoft YaHei", None, ctypes.byref(fam))
+            fam = _gp.get("fam") or P()
+            own_fam = False
+            if not fam:
+                fam = P()
+                own_fam = True
+                if G.GdipCreateFontFamilyFromName("Microsoft YaHei UI", None, ctypes.byref(fam)) != 0:
+                    G.GdipCreateFontFamilyFromName("Microsoft YaHei", None, ctypes.byref(fam))
             font = P()
             G.GdipCreateFont(fam, cf(size), style, 2, ctypes.byref(font))  # UnitPixel
             fmt = P()
@@ -339,7 +371,8 @@ def _render_done_popup(hwnd):
             G.GdipDeleteBrush(br)
             G.GdipDeleteStringFormat(fmt)
             G.GdipDeleteFont(font)
-            G.GdipDeleteFontFamily(fam)
+            if own_fam and fam:
+                G.GdipDeleteFontFamily(fam)
 
         tx = 196
         tw = W - 12 - 14 - tx
@@ -912,6 +945,7 @@ def _start_tray(icon_path, on_open, on_exit, on_notify_click=None, balloon_icon=
                               POPUP_W, POPUP_H, None, None, hinstance, None)
     _tray["popup"] = phwnd
     _log("popup hwnd=%s" % phwnd)
+    _warmup_done_popup()
 
     msg = wintypes.MSG()
     while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:

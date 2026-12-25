@@ -610,6 +610,7 @@ class DownloadTask:
         self._sanitized = False
         self._milestones = set()
         self._last_keepalive = 0.0
+        self._spot_retries = 0
 
     # ---- persistence
     def to_spec(self):
@@ -817,11 +818,18 @@ class DownloadTask:
         if self.status in ("done", "verifying"):
             return
         self.speed = 0.0
-        if self.mgr.settings.get("verify_done", True):
-            self.status = "verifying"
-            threading.Thread(target=self._verify_then_done, daemon=True).start()
+        # Local size check is instant: mark done and fire sound + Klee card right away.
+        # The 3-sample network spot check runs in the background so it never delays feedback.
+        try:
+            size_ok = os.path.getsize(self.path) == self.size
+        except OSError:
+            size_ok = False
+        if not size_ok:
+            self._fail("校验失败：文件大小不符")
             return
         self._mark_done()
+        if self.mgr.settings.get("verify_done", True) and self.size > 0:
+            threading.Thread(target=self._spotcheck_async, daemon=True).start()
 
     def _mark_done(self):
         if self.stop_flag.is_set() or self.status == "canceled":
@@ -848,6 +856,8 @@ class DownloadTask:
                     if not os.path.exists(target):
                         shutil.move(self.path, target)
                         self.path = target
+                        if getattr(self.mgr, "last_notify_path", ""):
+                            self.mgr.last_notify_path = self.path
             if self.mgr.settings.get("auto_unzip") and self.path.lower().endswith(".zip"):
                 _extract_zip_safe(self.path)
             if self.mgr.settings.get("unzip_archive") and \
@@ -945,6 +955,73 @@ class DownloadTask:
             self._mark_done()
         else:
             self._fail(err)
+
+    def _spotcheck_async(self):
+        """Post-completion 3x64KiB spot check off the critical path. If byte mismatch
+        is found, automatically re-download the affected chunks."""
+        try:
+            time.sleep(1.5)   # let file handle flush / auto_organize settle
+            if self.status != "done" or self.stop_flag.is_set():
+                return
+            try:
+                if os.path.getsize(self.path) != self.size:
+                    return
+            except OSError:
+                return
+            url = self._sign_one()
+        except Exception:
+            return
+        import random
+        from concurrent.futures import ThreadPoolExecutor
+        offsets = []
+        for _ in range(3):
+            span = min(65536, self.size)
+            start = random.randint(0, max(0, self.size - span))
+            offsets.append((start, span))
+
+        def fetch(off_span):
+            start, span = off_span
+            holder = {"conn": None, "url": None}
+            try:
+                data = fetch_range(url, start, start + span - 1, holder,
+                                   extra_headers=self.download_headers())
+                with open(self.path, "rb") as f:
+                    f.seek(start)
+                    local = f.read(span)
+                return bool(data) and data != local
+            except Exception:
+                return False     # network hiccup -> never fail a finished file
+            finally:
+                c = holder.get("conn")
+                if c is not None:
+                    try:
+                        c.close()
+                    except Exception:
+                        pass
+
+        try:
+            with ThreadPoolExecutor(max_workers=3) as ex:
+                bad = [off for off, mismatch in zip(offsets, ex.map(fetch, offsets)) if mismatch]
+        except Exception:
+            return
+        if not bad or self.status != "done" or self._spot_retries >= 2:
+            return
+        self._spot_retries += 1
+        bad_chunks = set()
+        for start, span in bad:
+            c0 = start // self.chunk
+            c1 = (start + span - 1) // self.chunk
+            for ci in range(c0, c1 + 1):
+                bad_chunks.add(ci)
+        with self.lock:
+            for ci in bad_chunks:
+                self.done.discard(ci)
+            self.bytes_done = sum(min(self.chunk, self.size - i * self.chunk) for i in self.done)
+        self.status = "paused"
+        log.event("verify", "async spot check mismatch on %s -> re-downloading %d chunks"
+                  % (self.name[:60], len(bad_chunks)))
+        self.mgr.save_tasks()
+        self.start()
 
     def _verify(self):
         """Size check + 3 random 64 KiB spot checks against a freshly signed link."""
