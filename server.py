@@ -278,6 +278,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"items": MGR.sub_list()})
         if path == "/api/remote/status":
             return self._json(remote.status())
+        if path == "/api/remote/pair":
+            return self._json(remote.pair_info() if MGR.settings.get("remote_enabled") else {"running": False})
         if path == "/api/settings":
             return self._json({"settings": MGR.settings})
         if path == "/api/ping":
@@ -551,6 +553,7 @@ class Handler(BaseHTTPRequestHandler):
 def make_server(port: int):
     global MGR
     MGR = engine.Manager()
+    remote.set_manager(MGR)
     log.event("server", "listening on 127.0.0.1:%d" % port)
     MGR.on_quick = lambda: open_window("http://127.0.0.1:%d/?quick=1" % port)
     def _notify_done(name):

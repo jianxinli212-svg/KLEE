@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:paddingStart="16dp"
+    android:paddingTop="4dp"
+    android:paddingEnd="16dp"
+    android:paddingBottom="6dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:background="@drawable/bg_card"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="文件保存在手机存储"
+            android:textColor="@color/klee_text2"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="Download / KLEE"
+            android:textColor="@color/klee_primary"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="点「打开文件」用系统应用打开；点「复制路径」可粘贴到文件管理器定位"
+            android:textColor="@color/klee_text3"
+            android:textSize="10.5sp" />
+
+        <TextView
+            android:id="@+id/btnCopyDir"
+            style="@style/BtnText"
+            android:layout_width="match_parent"
+            android:layout_height="34dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_btn_soft"
+            android:text="复制目录路径"
+            android:textColor="@color/klee_primary" />
+    </LinearLayout>
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvHistory"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false" />
+
+    <TextView
+        android:id="@+id/tvHistEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:lineSpacingExtra="4dp"
+        android:text="还没有已下载文件\n下载完成后会出现在这里，可直接打开或复制路径"
+        android:textColor="@color/klee_text3"
+        android:textSize="12.5sp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/btnClearHist"
+        style="@style/BtnText"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_btn_line"
+        android:text="清空记录（不删除文件）"
+        android:textColor="@color/klee_text3"
+        android:visibility="gone" />
+</LinearLayout>

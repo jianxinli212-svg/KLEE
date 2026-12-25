@@ -2056,6 +2056,22 @@ class Manager:
         self.schedule()
         return created
 
+    def sign_phone(self, pan, pwd_id, passcode, item):
+        """Sign one anonymous CDN direct url for M3 phone direct-download.
+
+        Returns (url, download_headers) or raises. Uses the already-verified
+        stoken / fid_token chain so the phone never needs to touch the pan API
+        (no CORS, no Referer mismatch, no login).
+        """
+        s = self.session_for(pwd_id, passcode or "", pan)
+        stoken = s["stoken"]
+        prov = providers.provider_for(pan)
+        fid = item["fid"]
+        pdir_fid = item.get("pdir_fid") or ""
+        fid_token = prov.find_fid_token(pwd_id, stoken, pdir_fid, fid) or (item.get("fid_token") or "")
+        url = prov.sign(pwd_id, stoken, fid, fid_token)
+        return url, prov.download_headers()
+
     # ---- scheduling
     def _active_count(self):
         return sum(1 for t in self.tasks.values() if t.status in ("downloading", "signing"))

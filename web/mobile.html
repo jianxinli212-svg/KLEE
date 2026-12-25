@@ -2,92 +2,1248 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>KLEE 手机控制台</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e86a33">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="KLEE">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<title>KLEE 手机遥控</title>
 <style>
-:root { --bg: oklch(97.6% 0.011 78); --card: oklch(99.4% 0.005 82); --line: oklch(89.5% 0.024 66);
-  --text: oklch(32% 0.045 45); --text-3: oklch(62% 0.032 56); --accent: oklch(63% 0.19 35);
-  --accent-ink: oklch(99.5% 0.004 82); }
-* { box-sizing: border-box; margin: 0; padding: 0; }
-body { background: var(--bg); color: var(--text); font: 14px "Segoe UI", "Microsoft YaHei UI", sans-serif; padding: 14px; }
-.head { display: flex; align-items: center; gap: 9px; margin-bottom: 14px; }
-.head img { width: 30px; height: 30px; border-radius: 8px; }
-.head b { font-size: 16px; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 13px; margin-bottom: 12px; }
-.speed { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.meta { color: var(--text-3); font-size: 12px; margin-top: 3px; }
-input { width: 100%; height: 40px; border: 1px solid var(--line); border-radius: 8px; padding: 0 10px;
-  background: var(--bg); color: var(--text); font-size: 13px; outline: none; }
-button { height: 40px; border: 1px solid var(--line); border-radius: 8px; background: var(--card);
-  color: var(--text); font-size: 13px; cursor: pointer; }
-button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.row { display: flex; gap: 8px; margin-top: 9px; }
-.row button { flex: 1; }
-.task { padding: 9px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
-.task:first-child { border-top: none; }
-.task .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.task .sub { color: var(--text-3); font-size: 11px; margin-top: 2px; }
-.bar { height: 4px; border-radius: 999px; background: var(--bg); overflow: hidden; margin-top: 5px; }
-.bar i { display: block; height: 100%; background: var(--accent); }
-.toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--text);
-  color: var(--card); padding: 9px 16px; border-radius: 8px; font-size: 12.5px; opacity: 0; pointer-events: none;
-  transition: opacity .2s; }
-.toast.show { opacity: 1; }
+:root {
+  --bg: oklch(97.6% 0.011 78);
+  --bg-inset: oklch(95.2% 0.017 72);
+  --bg-raise: oklch(99.4% 0.005 82);
+  --line: oklch(89.5% 0.024 66);
+  --line-2: oklch(82% 0.042 55);
+  --text: oklch(32% 0.045 45);
+  --text-2: oklch(47% 0.038 48);
+  --text-3: oklch(62% 0.032 56);
+  --accent: oklch(63% 0.19 35);
+  --accent-2: oklch(69% 0.175 42);
+  --accent-soft: oklch(93% 0.05 45);
+  --accent-ink: oklch(99.5% 0.004 82);
+  --ok: oklch(60% 0.14 145);
+  --err: oklch(57% 0.20 25);
+  --warn: oklch(72% 0.15 75);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --font: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--text); font: 14px/1.5 var(--font);
+  overflow: hidden; display: flex; flex-direction: column;
+  padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; border: none; background: none; }
+[hidden] { display: none !important; }
+
+/* header */
+.head { display: flex; align-items: center; gap: 9px; padding: 11px 14px 9px;
+  background: var(--bg-raise); border-bottom: 1px solid var(--line); flex: none; }
+.head img { width: 30px; height: 30px; border-radius: 9px; }
+.head .brand { font-size: 16px; font-weight: 700; letter-spacing: .02em; }
+.head .credit { font-size: 10.5px; color: var(--text-3); margin-left: 2px; }
+.head .spacer { flex: 1; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--err); flex: none; }
+.dot.on { background: var(--ok); box-shadow: 0 0 0 3px oklch(60% 0.14 145 / .16); }
+.dot.wait { background: var(--accent); }
+.head .conn { font-size: 11px; color: var(--text-3); max-width: 92px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+
+/* pairing banner */
+.pair-banner { display: none; align-items: center; gap: 9px; padding: 9px 14px; flex: none;
+  font-size: 12px; background: oklch(93% 0.05 45); color: var(--accent);
+  border-bottom: 1px solid oklch(88% 0.08 45); }
+.pair-banner.show { display: flex; }
+.pair-banner.err { background: oklch(57% 0.20 25 / .12); color: var(--err);
+  border-bottom-color: oklch(57% 0.20 25 / .25); }
+.pair-banner span { flex: 1; }
+.pair-banner button { flex: none; font-size: 11.5px; font-weight: 600; padding: 4px 10px;
+  border-radius: 999px; background: currentColor; }
+.pair-banner button i { font-style: normal; color: var(--bg-raise); }
+
+/* scroll area */
+main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px 12px 20px; }
+.page { display: none; }
+.page.active { display: block; animation: fade .22s var(--ease); }
+@keyframes fade { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+
+.card { background: var(--bg-raise); border: 1px solid var(--line); border-radius: 14px;
+  padding: 14px; margin-bottom: 11px; }
+.card-t { font-size: 13px; font-weight: 650; margin-bottom: 9px; display: flex; align-items: center; gap: 6px; }
+.card-t .sub { font-weight: 400; font-size: 11px; color: var(--text-3); margin-left: auto; }
+
+.hero { background: linear-gradient(135deg, var(--accent-soft), var(--bg-raise) 70%);
+  border-color: oklch(88% 0.06 45); }
+.speed { font-size: 32px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15;
+  letter-spacing: -.02em; }
+.speed small { font-size: 14px; font-weight: 500; color: var(--text-3); margin-left: 4px; }
+.meta { color: var(--text-3); font-size: 12px; margin-top: 5px; font-variant-numeric: tabular-nums; }
+.metrics { display: flex; gap: 8px; margin-top: 11px; }
+.metric { flex: 1; background: var(--bg-raise); border: 1px solid var(--line);
+  border-radius: 10px; padding: 8px 10px; }
+.metric b { display: block; font-size: 15px; font-variant-numeric: tabular-nums; }
+.metric span { font-size: 10.5px; color: var(--text-3); }
+
+.btn { height: 40px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-raise);
+  font-size: 13px; font-weight: 550; padding: 0 13px; transition: transform .14s var(--ease), background .15s; }
+.btn:active { transform: scale(.97); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.soft { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.btn.sm { height: 32px; font-size: 12px; border-radius: 8px; padding: 0 10px; }
+.row { display: flex; gap: 8px; margin-top: 10px; }
+.row > .btn { flex: 1; }
+
+input[type=text], input[type=number], select { width: 100%; height: 40px; border: 1px solid var(--line);
+  border-radius: 10px; padding: 0 11px; background: var(--bg); color: var(--text); font-size: 13px;
+  outline: none; }
+input:focus, select:focus { border-color: var(--accent); }
+textarea { width: 100%; min-height: 68px; border: 1px solid var(--line); border-radius: 10px;
+  padding: 9px 11px; background: var(--bg); color: var(--text); font-size: 13px; outline: none;
+  resize: vertical; font-family: inherit; }
+textarea:focus { border-color: var(--accent); }
+.field-sub { font-size: 11px; color: var(--text-3); margin-top: 6px; line-height: 1.5; }
+
+/* dest dir row */
+.dest-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 9px 11px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
+.dest-row .lbl { font-size: 11px; color: var(--text-3); flex: none; }
+.dest-row .path { flex: 1; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+
+/* task rows */
+.task { padding: 11px 0; border-top: 1px solid var(--line); }
+.task:first-child { border-top: none; padding-top: 2px; }
+.task .nm { font-size: 13px; font-weight: 550; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.task .sub { color: var(--text-3); font-size: 11px; margin-top: 3px;
+  display: flex; gap: 8px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.tag { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--bg-inset);
+  color: var(--text-3); font-weight: 600; }
+.tag.downloading { background: var(--accent-soft); color: var(--accent); }
+.tag.done { background: oklch(60% 0.14 145 / .14); color: var(--ok); }
+.tag.error { background: oklch(57% 0.20 25 / .12); color: var(--err); }
+.bar { height: 5px; border-radius: 999px; background: var(--bg-inset); overflow: hidden; margin-top: 7px; }
+.bar i { display: block; height: 100%; background: var(--accent); border-radius: 999px;
+  transition: width .35s var(--ease); }
+.task .acts { display: flex; gap: 6px; margin-top: 8px; }
+.task .acts .btn { flex: 1; }
+.empty { text-align: center; color: var(--text-3); font-size: 12.5px; padding: 26px 10px; }
+.empty .clover { font-size: 30px; display: block; margin-bottom: 8px; opacity: .55; }
+
+/* folder browser */
+.search-row { display: flex; gap: 8px; margin-bottom: 9px; }
+.search-row input { height: 36px; font-size: 12.5px; }
+.chips { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 9px; padding-bottom: 2px; }
+.chip { flex: none; height: 28px; padding: 0 11px; border-radius: 999px; font-size: 11.5px;
+  border: 1px solid var(--line); background: var(--bg-raise); color: var(--text-3); }
+.chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.crumb { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-3);
+  margin-bottom: 9px; overflow-x: auto; white-space: nowrap; }
+.crumb button { color: var(--accent); font-size: 12px; padding: 2px 4px; flex: none; }
+.crumb .sep { opacity: .5; }
+.frow { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-top: 1px solid var(--line); }
+.frow:first-of-type { border-top: none; }
+.frow .ic { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center;
+  font-size: 15px; flex: none; background: var(--bg-inset); }
+.frow.dir .ic { background: var(--accent-soft); }
+.frow .info { flex: 1; min-width: 0; }
+.frow .fn { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.frow .fs { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.frow .chk { width: 22px; height: 22px; border-radius: 7px; border: 1.5px solid var(--line-2);
+  display: grid; place-items: center; flex: none; color: transparent; font-size: 13px; font-weight: 700; }
+.frow .chk.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.frow .dlone { width: 28px; height: 28px; border-radius: 8px; flex: none; font-size: 14px;
+  background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; }
+.frow .dlone:active { transform: scale(.92); }
+.frow.dir:active { background: var(--bg-inset); }
+.selbar { position: sticky; bottom: 0; background: var(--bg-raise); border: 1px solid var(--line);
+  border-radius: 12px; padding: 10px; margin-top: 10px; display: flex; align-items: center; gap: 8px;
+  flex-wrap: wrap; box-shadow: 0 -4px 18px oklch(32% 0.045 45 / .07); }
+.selbar .cnt { font-size: 12px; flex: 1 1 100%; line-height: 1.4; }
+.selbar .cnt b { color: var(--accent); }
+.selbar .cnt .warn { color: var(--err); display: block; font-size: 10.5px; }
+.selbar .btn { flex: 1; }
+.sh-tools { display: flex; gap: 6px; align-items: center; }
+.sh-tools .btn { flex: 1; }
+
+/* pair code sheet */
+.pair-code-input { width: 100%; height: 52px; margin-top: 10px; border: 1px solid var(--line-2);
+  border-radius: 12px; background: var(--bg-raise); color: var(--text); text-align: center;
+  font: 700 22px/1 ui-monospace, Consolas, monospace; letter-spacing: .18em; outline: none; }
+.pair-code-input:focus { border-color: var(--accent); }
+
+/* settings */
+.set-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.set-row:first-of-type { border-top: none; }
+.set-row .lbl { flex: 1; min-width: 0; }
+.set-row .lbl b { display: block; font-size: 13px; font-weight: 550; }
+.set-row .lbl span { font-size: 11px; color: var(--text-3); }
+.set-row input[type=number], .set-row input[type=text] { width: 96px; height: 34px; }
+.set-row input[type=text] { text-align: right; font-size: 12px; }
+.set-row select { width: 110px; height: 34px; }
+.switch { width: 42px; height: 24px; border-radius: 999px; background: var(--line-2);
+  position: relative; flex: none; transition: background .18s; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px;
+  border-radius: 50%; background: #fff; transition: transform .18s var(--ease);
+  box-shadow: 0 1px 3px oklch(32% 0.045 45 / .2); }
+.switch.on { background: var(--accent); }
+.switch.on::after { transform: translateX(18px); }
+.pair-url { font: 11.5px/1.45 ui-monospace, Consolas, monospace; word-break: break-all;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+  color: var(--text-2); }
+.dev-list { margin-top: 9px; font-size: 11.5px; color: var(--text-3); }
+.dev-list .dev { display: flex; align-items: center; gap: 6px; padding: 5px 0; }
+.dev-list .dev b { color: var(--text); font-weight: 550; }
+
+/* history */
+.hrow { padding: 10px 0; border-top: 1px solid var(--line); }
+.hrow:first-child { border-top: none; }
+.hrow .nm { font-size: 12.5px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hrow .sub { font-size: 11px; color: var(--text-3); margin-top: 2px; }
+.hrow .acts { display: flex; gap: 6px; margin-top: 7px; }
+
+/* bottom tabs */
+.tabs { flex: none; display: flex; background: var(--bg-raise); border-top: 1px solid var(--line);
+  padding: 5px 6px calc(5px + env(safe-area-inset-bottom)); }
+.tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 0;
+  color: var(--text-3); font-size: 10.5px; position: relative; }
+.tab .ti { font-size: 19px; line-height: 1; }
+.tab.active { color: var(--accent); font-weight: 600; }
+.tab .badge { position: absolute; top: 2px; right: 22%; min-width: 15px; height: 15px; padding: 0 3px;
+  border-radius: 999px; background: var(--accent); color: var(--accent-ink);
+  font-size: 9px; line-height: 15px; text-align: center; font-weight: 700; }
+
+/* toast */
+.toast { position: fixed; left: 50%; bottom: calc(74px + env(safe-area-inset-bottom));
+  transform: translateX(-50%) translateY(8px); background: var(--text); color: var(--bg-raise);
+  padding: 9px 16px; border-radius: 999px; font-size: 12.5px; opacity: 0; pointer-events: none;
+  transition: opacity .2s, transform .2s var(--ease); z-index: 60; max-width: 88vw; text-align: center; }
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast.err { background: var(--err); }
+.toast.ok { background: var(--ok); }
+
+/* sheet */
+.sheet-mask { position: fixed; inset: 0; background: oklch(32% 0.045 45 / .38); z-index: 40;
+  display: none; }
+.sheet-mask.show { display: block; animation: fade .18s var(--ease); }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; top: 44px; background: var(--bg);
+  border-radius: 18px 18px 0 0; display: flex; flex-direction: column; overflow: hidden; }
+.sheet .sh-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px;
+  background: var(--bg-raise); border-bottom: 1px solid var(--line); flex: none; }
+.sheet .sh-head b { font-size: 14px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sheet .sh-body { flex: 1; overflow-y: auto; padding: 12px 14px 20px; }
+.drive-row { display: flex; align-items: center; gap: 10px; padding: 12px 2px;
+  border-top: 1px solid var(--line); }
+.drive-row:first-child { border-top: none; }
+.drive-row .dic { width: 36px; height: 36px; border-radius: 9px; background: var(--accent-soft);
+  display: grid; place-items: center; font-size: 16px; flex: none; }
+.drive-row .dinfo { flex: 1; }
+.drive-row .dinfo b { font-size: 13px; }
+.drive-row .dinfo span { display: block; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
-<div class="head"><img src="/icon.png?v=15" alt=""><b>KLEE 手机控制台</b></div>
-<div class="card">
-  <div class="speed" id="speed">0.00 MB/s</div>
-  <div class="meta" id="meta">活动 0 · 已下 0 B</div>
-  <div class="row"><button id="pauseAll" type="button">暂停全部</button><button id="resumeAll" type="button">继续全部</button></div>
+<div class="head">
+  <img src="/icon.png" alt="">
+  <span class="brand">KLEE</span>
+  <span class="credit">蒙德炸鱼大王 制作</span>
+  <span class="spacer"></span>
+  <span class="dot wait" id="dot"></span>
+  <span class="conn" id="conn">连接中</span>
 </div>
-<div class="card">
-  <input id="link" type="text" placeholder="粘贴夸克 / UC 分享链接，发送到电脑…">
-  <div class="row"><button class="primary" id="send" type="button">发送到 KLEE</button></div>
+
+<div class="pair-banner" id="pairBanner">
+  <span id="pairBannerTxt"></span>
+  <button id="pairBannerBtn" type="button"><i id="pairBannerBtnTxt">重新扫码</i></button>
 </div>
-<div class="card"><b style="font-size:13px">当前任务</b><div id="tasks"></div></div>
+
+<main>
+  <!-- TASKS -->
+  <section class="page active" id="page-tasks">
+    <div class="card hero">
+      <div class="speed" id="speed">0.00<small>MB/s</small></div>
+      <div class="meta" id="meta">活动 0 · 已下 0 B</div>
+      <div class="metrics">
+        <div class="metric"><b id="mLinks">0</b><span>直链数</span></div>
+        <div class="metric"><b id="mConns">0</b><span>并发连接</span></div>
+        <div class="metric"><b id="mCap">不限</b><span>限速 MB/s</span></div>
+      </div>
+      <div class="row">
+        <button class="btn" id="pauseAll" type="button">暂停全部</button>
+        <button class="btn" id="resumeAll" type="button">继续全部</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-t">当前任务 <span class="sub" id="taskCount">0 个</span></div>
+      <div id="tasks"></div>
+    </div>
+  </section>
+
+  <!-- SEND -->
+  <section class="page" id="page-send">
+    <div class="card">
+      <div class="card-t">粘贴分享链接</div>
+      <textarea id="link" placeholder="粘贴夸克 / UC 分享链接，例如 https://pan.quark.cn/s/xxxx"></textarea>
+      <div class="dest-row">
+        <span class="lbl">保存到</span>
+        <span class="path" id="destPath">电脑默认目录</span>
+        <button class="btn sm soft" id="pickDest" type="button">更改</button>
+      </div>
+      <div class="row">
+        <button class="btn primary" id="parseBtn" type="button">浏览文件</button>
+        <button class="btn soft" id="quickBtn" type="button">一键智能下载</button>
+      </div>
+      <div class="field-sub">「浏览文件」可搜索筛选、进文件夹勾选，支持「下到电脑」或「⬇ 下到手机」（文件直接存进手机下载目录）；「一键智能下载」把整份分享送进电脑队列。</div>
+    </div>
+    <div class="card" id="parseInfo" hidden>
+      <div class="card-t"><span id="parseTitle">分享目录</span><span class="sub" id="parseStats"></span></div>
+      <button class="btn primary" style="width:100%" id="openBrowser" type="button">进入文件列表</button>
+    </div>
+  </section>
+
+  <!-- HISTORY -->
+  <section class="page" id="page-history">
+    <div class="card">
+      <div class="card-t">下载历史 <span class="sub" id="histCount">0 条</span></div>
+      <div id="history"></div>
+      <div class="row" id="histClearRow" hidden><button class="btn sm" id="histClear" type="button">清空历史</button></div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="page" id="page-settings">
+    <div class="card">
+      <div class="card-t">配对信息</div>
+      <div class="pair-url" id="pairUrl">读取中…</div>
+      <div class="field-sub" id="connMeta"></div>
+      <div class="row">
+        <button class="btn sm" id="copyPair" type="button">复制地址</button>
+        <button class="btn sm" id="rePair" type="button">刷新配对</button>
+      </div>
+      <div class="row">
+        <button class="btn sm soft" id="pairCodeOpen" type="button">输入配对码重新配对</button>
+      </div>
+      <div class="set-row"><span class="lbl"><b>这台手机的名字</b><span>显示在电脑已配对设备列表</span></span>
+        <input type="text" id="devName" placeholder="我的手机" maxlength="20"></div>
+      <div class="dev-list" id="devList"></div>
+      <div class="set-row" style="border-top:none;padding-bottom:0"><span class="lbl"><b>换一台电脑</b><span>粘贴另一台电脑的配对链接，直接跳转过去</span></span></div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <input type="text" id="pcLinkInput" placeholder="http://192.168.x.x:17891/?token=..."
+          style="flex:1;min-width:0;height:36px;font-size:12px">
+        <button class="btn sm soft" id="pcLinkGo" type="button" style="flex:none">前往</button>
+      </div>
+      <div class="field-sub">同一 Wi-Fi 下，在电脑 KLEE 设置页扫码或输入 6 位配对码即可配对；换 Wi-Fi 或电脑 IP 变化时会提示重新配对。</div>
+    </div>
+    <div class="card">
+      <div class="card-t">下载偏好</div>
+      <div class="set-row"><span class="lbl"><b>同时下载任务数</b><span>最多同时跑几个文件</span></span>
+        <input type="number" id="sMaxConcurrent" min="1" max="8"></div>
+      <div class="set-row"><span class="lbl"><b>单文件直链槽</b><span>夸克越多越快，UC 会自动限流</span></span>
+        <input type="number" id="sNSlots" min="1" max="48"></div>
+      <div class="set-row"><span class="lbl"><b>每槽并发连接</b><span>建议 8–48</span></span>
+        <input type="number" id="sConnPerSlot" min="1" max="64"></div>
+      <div class="set-row"><span class="lbl"><b>速度上限</b><span>0 = 不限速</span></span>
+        <input type="number" id="sSpeedLimit" min="0" step="1"></div>
+      <div class="set-row"><span class="lbl"><b>下载完成后</b><span>全部任务结束时动作</span></span>
+        <select id="sAfterAll"><option value="none">不操作</option><option value="sleep">睡眠</option><option value="shutdown">关机</option></select></div>
+      <div class="set-row"><span class="lbl"><b>电脑完成提示音</b><span>下完一个文件播放提示</span></span>
+        <div class="switch" id="sSound"></div></div>
+      <div class="set-row"><span class="lbl"><b>手机完成提醒</b><span>文件下完时本页弹通知</span></span>
+        <div class="switch" id="sNotify"></div></div>
+      <div class="set-row"><span class="lbl"><b>完成抽检校验</b><span>后台核对文件完整性</span></span>
+        <div class="switch" id="sVerify"></div></div>
+      <div class="row"><button class="btn sm" id="testPush" type="button">测试手机推送提醒</button></div>
+      <div class="row"><button class="btn primary" id="saveSettings" type="button">保存偏好</button></div>
+    </div>
+    <div class="card">
+      <div class="card-t">安装到手机主屏幕</div>
+      <div class="field-sub" id="pwaHint">浏览器菜单里选「添加到主屏幕」，即可像 App 一样全屏打开；局域网 HTTP 下部分浏览器不支持离线缓存，联网时功能完整。</div>
+    </div>
+  </section>
+</main>
+
+<!-- folder browser sheet -->
+<div class="sheet-mask" id="sheetMask">
+  <div class="sheet">
+    <div class="sh-head">
+      <button class="btn sm" id="shBack" type="button">返回</button>
+      <b id="shTitle">文件列表</b>
+      <button class="btn sm" id="shClose" type="button">关闭</button>
+    </div>
+    <div class="sh-body">
+      <div class="search-row">
+        <input type="text" id="shSearch" placeholder="搜索文件名…">
+      </div>
+      <div class="chips" id="shChips">
+        <button class="chip on" data-filter="all" type="button">全部</button>
+        <button class="chip" data-filter="video" type="button">视频</button>
+        <button class="chip" data-filter="archive" type="button">压缩包</button>
+        <button class="chip" data-filter="large" type="button">≥1GB</button>
+      </div>
+      <div class="crumb" id="shCrumb"></div>
+      <div class="sh-tools">
+        <button class="btn sm soft" id="shSelectAll" type="button">全选可见</button>
+        <button class="btn sm" id="shInvert" type="button">反选</button>
+        <button class="btn sm" id="shClearSel" type="button">清空选择</button>
+      </div>
+      <div id="shList"></div>
+      <div class="selbar" id="shSelBar">
+        <div class="cnt">已选 <b id="shSelN">0</b> 个 · <span id="shSelSize">0 B</span>
+          <span class="warn" id="shSpaceWarn" hidden></span></div>
+        <button class="btn soft sm" id="shToPhone" type="button">⬇ 下到手机</button>
+        <button class="btn primary sm" id="shStart" type="button">下到电脑</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- destination folder picker sheet -->
+<div class="sheet-mask" id="dirMask">
+  <div class="sheet">
+    <div class="sh-head">
+      <button class="btn sm" id="dirBack" type="button">返回</button>
+      <b id="dirTitle">选择电脑保存目录</b>
+      <button class="btn sm primary" id="dirPick" type="button">选此目录</button>
+    </div>
+    <div class="sh-body">
+      <div class="crumb" id="dirCrumb"></div>
+      <div id="dirList"></div>
+    </div>
+  </div>
+</div>
+
+<!-- pair-code sheet (M4: pair without scanning the QR) -->
+<div class="sheet-mask" id="pairMask">
+  <div class="sheet" style="top:auto;max-height:86vh">
+    <div class="sh-head">
+      <b>输入电脑上的配对码</b>
+      <button class="btn sm" id="pairCodeClose" type="button">关闭</button>
+    </div>
+    <div class="sh-body">
+      <div class="field-sub">在电脑 KLEE 的「设置 → 手机局域网控制」里查看 6 位配对码（5 分钟自动更换，用一次即失效）。</div>
+      <input type="text" id="pairCodeInput" class="pair-code-input" maxlength="7" placeholder="ABC 234"
+        autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <div class="field-sub" id="pairCodeErr" style="color:var(--err);min-height:16px"></div>
+      <div class="row"><button class="btn primary" id="pairCodeSubmit" type="button">配对</button></div>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
+
+<nav class="tabs">
+  <button class="tab active" data-tab="tasks" type="button"><span class="ti">📥</span>任务<span class="badge" id="taskBadge" hidden>0</span></button>
+  <button class="tab" data-tab="send" type="button"><span class="ti">🔗</span>发链接</button>
+  <button class="tab" data-tab="history" type="button"><span class="ti">🕘</span>历史</button>
+  <button class="tab" data-tab="settings" type="button"><span class="ti">⚙️</span>设置</button>
+</nav>
+
 <script>
-const TOKEN = new URLSearchParams(location.search).get('token') || '';
-const $ = (id) => document.getElementById(id);
-let tt = null;
-function toast(s) { $('toast').textContent = s; $('toast').classList.add('show'); clearTimeout(tt); tt = setTimeout(() => $('toast').classList.remove('show'), 2600); }
-function fmt(n) { n = Number(n) || 0; if (n < 1024) return n + ' B'; const u = ['KB','MB','GB','TB']; let i = -1;
-  while (n >= 1024 && i < 3) { n /= 1024; i++; } return n.toFixed(1) + ' ' + u[i]; }
-async function api(p, body) {
-  const r = await fetch(p + (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN), {
-    method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const QS = new URLSearchParams(location.search);
+  const TKEY = 'klee_remote_token';
+  let TOKEN = QS.get('token') || localStorage.getItem(TKEY) || '';
+  if (QS.get('token')) {
+    localStorage.setItem(TKEY, QS.get('token'));
+    localStorage.removeItem('klee_pair_invalid');
+    try { history.replaceState(null, '', location.pathname); } catch (_) {}
+  }
+  const DKEY = 'klee_device_id', NKEY = 'klee_device_name', IPKEY = 'klee_lan_ip', NOTIFYKEY = 'klee_phone_notify';
+  let DEV_ID = localStorage.getItem(DKEY) || '';
+  if (!DEV_ID) { DEV_ID = 'p' + Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-4); localStorage.setItem(DKEY, DEV_ID); }
+  let DEV_NAME = localStorage.getItem(NKEY) || '';
+  let phoneNotify = localStorage.getItem(NOTIFYKEY) !== '0';
+
+  function toast(s, kind) {
+    const el = $('toast');
+    el.textContent = s;
+    el.className = 'toast show' + (kind ? ' ' + kind : '');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.remove('show'), 2800);
+  }
+  function fmt(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return Math.round(n) + ' B';
+    const u = ['KB', 'MB', 'GB', 'TB'];
+    let i = -1;
+    while (n >= 1024 && i < 3) { n /= 1024; i++; }
+    return n.toFixed(1) + ' ' + u[i];
+  }
+  function eta(t) {
+    if (!t || t <= 0) return '--';
+    t = Math.round(t);
+    const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60;
+    return h ? (h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0'))
+             : (m ? (m + ':' + String(s).padStart(2, '0')) : (s + 's'));
+  }
+  function fdate(ms) {
+    ms = Number(ms) || 0;
+    if (ms > 1e11) ms /= 1000;  // microseconds / milliseconds guard
+    if (!ms) return '';
+    const d = new Date(ms * 1000);
+    if (isNaN(d.getTime())) return '';
+    return (d.getMonth() + 1) + '/' + d.getDate();
+  }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function banner(txt, kind, btnTxt, onClick) {
+    const b = $('pairBanner');
+    $('pairBannerTxt').textContent = txt;
+    b.className = 'pair-banner show' + (kind ? ' ' + kind : '');
+    $('pairBannerBtnTxt').textContent = btnTxt || '重新配对';
+    $('pairBannerBtn').onclick = onClick || repair;
+  }
+  function hideBanner() { $('pairBanner').className = 'pair-banner'; }
+
+  async function api(p, body) {
+    const r = await fetch(p, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'Content-Type': 'application/json', 'X-KLEE-Token': TOKEN },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (r.status === 401) {
+      setConn(false, '配对失效');
+      localStorage.setItem('klee_pair_invalid', '1');
+      banner('配对已失效，请重新配对（扫码或输入配对码）', 'err', '重新配对', repair);
+      throw new Error('unauthorized');
+    }
+    return r.json();
+  }
+  function repair() {
+    localStorage.removeItem(TKEY);
+    localStorage.removeItem('klee_pair_invalid');
+    TOKEN = '';
+    try { if (es) es.close(); } catch (_) {}
+    hideBanner();
+    setConn(false, '未配对');
+    openPairCode();
+  }
+
+  // ---------- M4: pair with 6-char code (no QR scan needed)
+  function openPairCode() {
+    $('pairCodeErr').textContent = '';
+    $('pairCodeInput').value = '';
+    $('pairMask').classList.add('show');
+    setTimeout(() => { try { $('pairCodeInput').focus(); } catch (_) {} }, 120);
+  }
+  function closePairCode() { $('pairMask').classList.remove('show'); }
+  async function submitPairCode() {
+    const code = ($('pairCodeInput').value || '').replace(/[^0-9a-zA-Z]/g, '').toUpperCase();
+    if (code.length !== 6) { $('pairCodeErr').textContent = '请输入 6 位配对码'; return; }
+    $('pairCodeSubmit').disabled = true;
+    $('pairCodeErr').textContent = '';
+    try {
+      const r = await fetch('/api/pair-code', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      const j = await r.json();
+      if (!j.ok) {
+        $('pairCodeErr').textContent = j.error || '配对失败';
+        try { $('pairCodeInput').select(); } catch (_) {}
+        return;
+      }
+      TOKEN = j.token || '';
+      if (!TOKEN) { $('pairCodeErr').textContent = '电脑尚未开启手机遥控'; return; }
+      localStorage.setItem(TKEY, TOKEN);
+      localStorage.removeItem('klee_pair_invalid');
+      closePairCode();
+      hideBanner();
+      toast('配对成功：' + (j.device_name || 'KLEE 电脑'), 'ok');
+      bootWithToken();
+    } catch (_) {
+      $('pairCodeErr').textContent = '网络错误，请确认手机和电脑在同一 Wi-Fi';
+    } finally {
+      $('pairCodeSubmit').disabled = false;
+    }
+  }
+  $('pairCodeOpen').onclick = openPairCode;
+  $('pairCodeClose').onclick = closePairCode;
+  $('pairCodeSubmit').onclick = submitPairCode;
+  $('pairMask').addEventListener('click', (e) => { if (e.target === $('pairMask')) closePairCode(); });
+  $('pairCodeInput').addEventListener('input', () => {
+    const v = $('pairCodeInput').value.replace(/[^0-9a-zA-Z]/g, '').toUpperCase().slice(0, 6);
+    $('pairCodeInput').value = v.length > 3 ? (v.slice(0, 3) + ' ' + v.slice(3)) : v;
   });
-  return r.json();
-}
-async function refresh() {
-  try {
-    const s = await api('/api/state');
-    if (s.error) { toast(s.error); return; }
+  $('pairCodeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitPairCode(); });
+
+  const ST = { done: '完成', downloading: '下载中', signing: '签直链', queued: '排队',
+    paused: '已暂停', error: '出错', canceled: '已取消' };
+  function setConn(ok, txt) {
+    $('dot').className = 'dot ' + (ok ? 'on' : 'wait');
+    $('conn').textContent = txt;
+  }
+
+  // ---------- tabs & badge
+  let activeTab = 'tasks', unseenDone = 0;
+  function switchTab(name) {
+    activeTab = name;
+    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+    document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + name));
+    if (name === 'history') loadHistory();
+    if (name === 'settings') loadSettings();
+    if (name === 'tasks') { unseenDone = 0; $('taskBadge').hidden = true; document.title = 'KLEE 手机遥控'; }
+  }
+  document.querySelectorAll('.tab').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+
+  // ---------- pairing info / device identity / IP change check
+  let destDir = '', destFree = 0, pcName = '';
+  async function refreshPair(silent) {
+    try {
+      const t0 = (performance && performance.now) ? performance.now() : Date.now();
+      const p = await api('/api/pair');
+      const lat = Math.max(1, Math.round(((performance && performance.now) ? performance.now() : Date.now()) - t0));
+      pcName = p.device_name || 'KLEE 电脑';
+      $('connMeta').textContent = '电脑：' + pcName + (p.lan_ip ? ' · ' + p.lan_ip : '') + ' · 延迟 ' + lat + ' ms';
+      // Phone-picked destination wins over the PC default, so periodic refresh
+      // never silently reverts a directory the user chose on this phone.
+      destDir = localStorage.getItem('klee_dest_dir') || p.dest_dir || '';
+      const localFree = localStorage.getItem('klee_dest_free');
+      destFree = localFree ? Number(localFree) : (Number(p.dest_free) || 0);
+      updateDestLabel();
+      if (p.lan_ip) {
+        const old = localStorage.getItem(IPKEY);
+        if (old && old !== p.lan_ip) {
+          banner('电脑 IP 已从 ' + old + ' 变为 ' + p.lan_ip + '，请重新配对', '', '重新配对', repair);
+        }
+        localStorage.setItem(IPKEY, p.lan_ip);
+      }
+      // register this phone's name once user has set it
+      if (DEV_NAME) {
+        await api('/api/device', { id: DEV_ID, name: DEV_NAME });
+      }
+      if (!$('devName').value) $('devName').value = DEV_NAME || '';
+      $('pairUrl').textContent = p.url || '未获取到局域网地址';
+      const devs = p.devices || [];
+      $('devList').innerHTML = devs.length
+        ? '<div style="margin-bottom:4px">已配对设备（' + devs.length + '）：</div>' +
+          devs.map(d => '<div class="dev"><b>' + esc(d.name) + '</b>' +
+            (d.ip ? ' · ' + esc(d.ip) : '') + '</div>').join('')
+        : '';
+      if (!silent) toast('配对信息已刷新', 'ok');
+    } catch (_) {}
+  }
+  function updateDestLabel() {
+    $('destPath').textContent = destDir ? destDir : '电脑默认目录';
+  }
+  $('devName').onchange = async () => {
+    DEV_NAME = $('devName').value.trim().slice(0, 20);
+    if (DEV_NAME) localStorage.setItem(NKEY, DEV_NAME);
+    try { await api('/api/device', { id: DEV_ID, name: DEV_NAME }); toast('设备名已更新', 'ok'); } catch (_) {}
+  };
+
+  // ---------- local done notification
+  const seenStatus = new Map();
+  function chime() {
+    try {
+      const C = window.AudioContext || window.webkitAudioContext;
+      if (!C) return;
+      const ctx = new C(), t = ctx.currentTime;
+      [[880, 0], [1174, 0.12]].forEach(([f, dt]) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.value = f; o.type = 'sine';
+        g.gain.setValueAtTime(0.0001, t + dt);
+        g.gain.exponentialRampToValueAtTime(0.15, t + dt + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dt + 0.28);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(t + dt); o.stop(t + dt + 0.3);
+      });
+    } catch (_) {}
+  }
+  function vibrate(pattern) {
+    try { if (navigator.vibrate) navigator.vibrate(pattern || [110, 60, 110]); } catch (_) {}
+  }
+  function bumpUnread() {
+    if (activeTab !== 'tasks') {
+      unseenDone++;
+      $('taskBadge').textContent = unseenDone > 9 ? '9+' : unseenDone;
+      $('taskBadge').hidden = false;
+      try { document.title = '(' + unseenDone + ') KLEE 手机遥控'; } catch (_) {}
+    }
+  }
+  function popNotification(title, body, tag) {
+    try {
+      if ('Notification' in window && Notification.permission === 'granted') {
+        const n = new Notification(title, { body: body, tag: tag });
+        n.onclick = () => {
+          try { window.focus(); switchTab('tasks'); } catch (_) {}
+          try { n.close(); } catch (_) {}
+        };
+      }
+    } catch (_) {}
+  }
+  function notifyDone(name) {
+    if (!phoneNotify) return;
+    chime();
+    vibrate();
+    toast('下载完成：' + name, 'ok');
+    popNotification('KLEE · 下载完成', name, 'klee-done');
+    bumpUnread();
+  }
+  function notifyError(name) {
+    if (!phoneNotify) return;
+    vibrate([160, 80, 160, 80, 160]);
+    toast('下载出错：' + name, 'err');
+    popNotification('KLEE · 下载出错', name, 'klee-err');
+    bumpUnread();
+  }
+  function requestNotifyPermission() {
+    if ('Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
+  }
+
+  // ---------- SSE live progress
+  let es = null, taskSig = '', reconnectN = 0;
+  function renderState(s) {
     const st = s.stats || {};
-    $('speed').textContent = (st.speed || 0).toFixed(2) + ' MB/s';
+    $('speed').innerHTML = (st.speed || 0).toFixed(2) + '<small>MB/s</small>';
     $('meta').textContent = '活动 ' + (st.active || 0) + ' · 已下 ' + fmt(st.done_bytes || 0);
-    $('tasks').innerHTML = (s.tasks || []).slice(0, 12).map((t) =>
-      '<div class="task"><div class="nm">' + esc(t.name) + '</div>' +
-      '<div class="sub">' + esc(t.status) + ' · ' + (t.progress * 100).toFixed(1) + '% · ' + fmt(t.bytes_done) + ' / ' + fmt(t.size) + '</div>' +
-      '<div class="bar"><i style="width:' + Math.round((t.progress || 0) * 100) + '%"></i></div></div>'
-    ).join('') || '<div class="meta" style="margin-top:10px">暂无任务</div>';
-  } catch (_) {}
-}
-function esc(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
-$('send').onclick = async () => {
-  const text = $('link').value.trim();
-  if (!text) return;
-  const j = await api('/api/quick', { text });
-  if (j.ok) { $('link').value = ''; toast('已发送到电脑 KLEE'); refresh(); }
-  else toast(j.error || '发送失败');
-};
-$('pauseAll').onclick = async () => { await api('/api/pause-all', {}); refresh(); };
-$('resumeAll').onclick = async () => { await api('/api/resume-all', {}); refresh(); };
-refresh();
-setInterval(refresh, 1200);
+    $('mLinks').textContent = st.links || 0;
+    $('mConns').textContent = st.conns || 0;
+    $('mCap').textContent = (s.engine && s.engine.speed_cap > 0) ? s.engine.speed_cap : '不限';
+    const tasks = s.tasks || [];
+    $('taskCount').textContent = tasks.length + ' 个';
+    // detect newly-finished tasks (skip first snapshot)
+    tasks.forEach(t => {
+      const prev = seenStatus.get(t.id);
+      if (prev && prev !== 'done' && t.status === 'done') notifyDone(t.name);
+      if (prev && prev !== 'error' && t.status === 'error') notifyError(t.name);
+      seenStatus.set(t.id, t.status);
+    });
+    const sig = tasks.map(t => t.id + ':' + t.status).join(',');
+    if (sig !== taskSig) {
+      taskSig = sig;
+      $('tasks').innerHTML = tasks.length ? tasks.map(t => taskRow(t)).join('')
+        : '<div class="empty"><span class="clover">🍀</span>暂无下载任务<br>去「发链接」贴个分享吧</div>';
+    } else {
+      tasks.forEach(t => updateTaskRow(t));
+    }
+    bindActs(tasks);
+  }
+  function bindActs(tasks) {
+    $('tasks').querySelectorAll('[data-f="acts"]').forEach(acts => {
+      const row = acts.closest('[data-tid]');
+      const t = tasks.find(x => x.id === row.dataset.tid);
+      if (!t) return;
+      const want = actButtons(t);
+      if (acts.dataset.sig !== want) {
+        acts.dataset.sig = want;
+        acts.innerHTML = want;
+        acts.querySelectorAll('button[data-act]').forEach(b => {
+          b.onclick = () => doTaskAction(t.id, b.dataset.act);
+        });
+      }
+    });
+  }
+  function taskRow(t) {
+    const p = Math.round((t.progress || 0) * 1000) / 10;
+    const cls = /^(downloading|signing)$/.test(t.status) ? 'download' : t.status;
+    return '<div class="task" data-tid="' + esc(t.id) + '">' +
+      '<div class="nm" data-f="nm">' + esc(t.name) + '</div>' +
+      '<div class="sub"><span class="tag ' + cls + '" data-f="tag">' + (ST[t.status] || t.status) + '</span>' +
+      '<span data-f="pct">' + p.toFixed(1) + '%</span>' +
+      '<span data-f="size">' + fmt(t.bytes_done) + ' / ' + fmt(t.size) + '</span>' +
+      '<span data-f="eta">' + (t.status === 'downloading' ? ('剩余 ' + eta(t.eta)) : '') + '</span></div>' +
+      '<div class="bar"><i data-f="bar" style="width:' + p + '%"></i></div>' +
+      '<div class="acts" data-f="acts"></div></div>';
+  }
+  function updateTaskRow(t) {
+    const row = $('tasks').querySelector('[data-tid="' + t.id + '"]');
+    if (!row) return;
+    const p = Math.round((t.progress || 0) * 1000) / 10;
+    const cls = /^(downloading|signing)$/.test(t.status) ? 'download' : t.status;
+    const tag = row.querySelector('[data-f="tag"]');
+    tag.className = 'tag ' + cls;
+    tag.textContent = ST[t.status] || t.status;
+    row.querySelector('[data-f="pct"]').textContent = p.toFixed(1) + '%';
+    row.querySelector('[data-f="size"]').textContent = fmt(t.bytes_done) + ' / ' + fmt(t.size);
+    row.querySelector('[data-f="eta"]').textContent = t.status === 'downloading' ? ('剩余 ' + eta(t.eta)) : '';
+    row.querySelector('[data-f="bar"]').style.width = p + '%';
+  }
+  function actButtons(t) {
+    let out = '';
+    if (t.status === 'downloading' || t.status === 'signing' || t.status === 'queued')
+      out += '<button class="btn sm" data-act="pause" type="button">暂停</button>';
+    if (t.status === 'paused' || t.status === 'error')
+      out += '<button class="btn sm soft" data-act="resume" type="button">继续</button>';
+    if (t.status === 'error')
+      out += '<button class="btn sm" data-act="retry" type="button">重试</button>';
+    if (t.status === 'done')
+      out += '<button class="btn sm soft" data-act="reveal" type="button">定位文件</button>';
+    out += '<button class="btn sm" data-act="cancel" type="button">移除</button>';
+    return out;
+  }
+  function connectSSE() {
+    if (!TOKEN) { setConn(false, '未配对'); return; }
+    try { if (es) es.close(); } catch (_) {}
+    es = new EventSource('/api/events?token=' + encodeURIComponent(TOKEN));
+    es.onopen = () => { reconnectN = 0; setConn(true, pcName ? ('已连 ' + pcName) : '已连接'); hideBanner(); };
+    es.onmessage = (ev) => {
+      try { renderState(JSON.parse(ev.data)); setConn(true, pcName ? ('已连 ' + pcName) : '已连接'); } catch (_) {}
+    };
+    es.onerror = () => {
+      reconnectN++;
+      setConn(false, reconnectN > 2 ? '重连中…' : '重连中');
+      try { es.close(); } catch (_) {}
+      setTimeout(connectSSE, Math.min(2000 + reconnectN * 800, 6000));
+    };
+  }
+  async function doTaskAction(tid, act) {
+    try {
+      const j = await api('/api/tasks/' + encodeURIComponent(tid) + '/' + act, {});
+      if (j.error) toast(j.error, 'err');
+      else if (act === 'reveal') toast('已在电脑打开所在目录', 'ok');
+    } catch (_) {}
+  }
+  $('pauseAll').onclick = async () => { await api('/api/pause-all', {}); toast('已暂停全部'); };
+  $('resumeAll').onclick = async () => { await api('/api/resume-all', {}); toast('已继续全部'); };
+
+  // ---------- destination folder picker
+  let dirCur = '', dirNodes = [], dirCrumb = [], dirFree = 0;
+  function openDirPicker() {
+    $('dirMask').classList.add('show');
+    dirCur = ''; dirNodes = []; dirCrumb = []; dirFree = 0;
+    loadDirs('');
+  }
+  async function loadDirs(path) {
+    try {
+      const j = await api('/api/dirs' + (path ? ('?path=' + encodeURIComponent(path)) : ''));
+      if (!path) {
+        dirCur = ''; dirFree = 0;
+        dirNodes = (j.drives || []).map(d => ({ name: d.path, drive: d.path, free: d.free, total: d.total }));
+        $('dirTitle').textContent = '选择电脑保存目录';
+        $('dirBack').textContent = '关闭';
+        $('dirList').innerHTML = dirNodes.map((d, i) =>
+          '<div class="drive-row" data-dr="' + i + '"><div class="dic">💽</div>' +
+          '<div class="dinfo"><b>' + esc(d.drive) + '</b><span>剩余 ' + fmt(d.free) + ' / ' + fmt(d.total) + '</span></div>' +
+          '<span class="fs">›</span></div>').join('') || '<div class="empty">未检测到磁盘</div>';
+        $('dirList').querySelectorAll('[data-dr]').forEach(el => el.onclick = () => {
+          const d = dirNodes[Number(el.dataset.dr)];
+          dirCrumb = [{ path: '', name: '磁盘' }];
+          loadDirs(d.drive);
+        });
+      } else {
+        dirCur = path;
+        dirNodes = j.dirs || [];
+        dirFree = Number(j.free) || 0;
+        $('dirTitle').textContent = '选择目录';
+        $('dirBack').textContent = '上级';
+        $('dirCrumb').innerHTML = dirCrumb.map((c, i) =>
+          (i ? '<span class="sep">/</span>' : '') + '<button type="button" data-dc="' + i + '">' + esc(c.name) + '</button>').join('');
+        $('dirCrumb').querySelectorAll('button[data-dc]').forEach(b => b.onclick = () => {
+          const idx = Number(b.dataset.dc);
+          dirCrumb = dirCrumb.slice(0, idx + 1);
+          loadDirs(dirCrumb[idx].path || '');
+        });
+        $('dirList').innerHTML = '<div class="drive-row" data-sub="-1"><div class="dic">✅</div>' +
+          '<div class="dinfo"><b>选这里：' + esc(path) + '</b><span>剩余 ' + fmt(j.free || 0) + '</span></div></div>' +
+          dirNodes.map((d, i) =>
+            '<div class="drive-row" data-sub="' + i + '"><div class="dic">📁</div>' +
+            '<div class="dinfo"><b>' + esc(d.name) + '</b></div><span class="fs">›</span></div>').join('');
+        $('dirList').querySelectorAll('[data-sub]').forEach(el => el.onclick = () => {
+          const idx = Number(el.dataset.sub);
+          if (idx === -1) return pickDir(path);
+          const d = dirNodes[idx];
+          dirCrumb.push({ path: d.path, name: d.name });
+          loadDirs(d.path);
+        });
+      }
+    } catch (e) { toast('读取目录失败', 'err'); }
+  }
+  function pickDir(path) {
+    destDir = path;
+    destFree = dirFree;
+    localStorage.setItem('klee_dest_dir', path);
+    if (dirFree) localStorage.setItem('klee_dest_free', String(dirFree));
+    else localStorage.removeItem('klee_dest_free');
+    updateDestLabel();
+    $('dirMask').classList.remove('show');
+    toast('保存目录已设为 ' + path, 'ok');
+  }
+  $('pickDest').onclick = openDirPicker;
+  $('dirBack').onclick = () => {
+    if (!dirCur) { $('dirMask').classList.remove('show'); return; }
+    dirCrumb.pop();
+    loadDirs(dirCrumb.length ? dirCrumb[dirCrumb.length - 1].path : '');
+  };
+  $('dirPick').onclick = () => { if (dirCur) pickDir(dirCur); else toast('请先进入一个磁盘或目录', 'err'); };
+  $('dirMask').addEventListener('click', (e) => { if (e.target === $('dirMask')) $('dirMask').classList.remove('show'); });
+
+  // ---------- send link
+  let parsed = null;
+  async function doParse() {
+    const text = $('link').value.trim();
+    if (!text) return toast('先粘贴分享链接', 'err');
+    $('parseBtn').disabled = true;
+    $('parseBtn').textContent = '解析中…';
+    try {
+      const r = await api('/api/parse', { text });
+      if (r.error) throw new Error(r.error);
+      parsed = r;
+      $('parseTitle').textContent = r.title || '分享目录';
+      $('parseStats').textContent = (r.stats && r.stats.files || 0) + ' 个文件 · ' + fmt(r.stats && r.stats.size || 0);
+      $('parseInfo').hidden = false;
+      toast('解析完成，点 ⬇ 下到手机，或勾选后下到电脑', 'ok');
+      openBrowser();
+    } catch (e) {
+      toast('解析失败：' + (e.message || '网络错误'), 'err');
+    } finally {
+      $('parseBtn').disabled = false;
+      $('parseBtn').textContent = '浏览文件';
+    }
+  }
+  $('parseBtn').onclick = doParse;
+  $('quickBtn').onclick = async () => {
+    const text = $('link').value.trim();
+    if (!text) return toast('先粘贴分享链接', 'err');
+    try {
+      const j = await api('/api/quick', { text });
+      if (j.ok) { $('link').value = ''; toast('已发送到电脑 KLEE', 'ok'); switchTab('tasks'); }
+      else toast(j.error || '发送失败', 'err');
+    } catch (_) {}
+  };
+  $('openBrowser').onclick = () => { if (parsed) openBrowser(); };
+
+  // ---------- folder browser (search / filter / folder size / date)
+  const sel = new Map(); // fid -> item
+  let curNodes = [], pathStack = [], filterKind = 'all', searchQ = '';
+  const VIDEO = /\.(mp4|mkv|avi|mov|rmvb|rm|ts|webm|flv|wmv|m4v|mpg|mpeg|3gp)$/i;
+  const ARCHIVE = /\.(zip|rar|7z|tar|gz|bz2|xz|iso|cab|tgz|zst)$/i;
+  function dirSize(n) {
+    let s = 0;
+    (n.children || []).forEach(c => { s += c.dir ? dirSize(c) : (Number(c.size) || 0); });
+    return s;
+  }
+  function flatAll(nodes, out) {
+    out = out || [];
+    (nodes || []).forEach(n => {
+      if (n.dir) flatAll(n.children, out);
+      else out.push(n);
+    });
+    return out;
+  }
+  function matchFilter(n) {
+    if (filterKind === 'video' && !VIDEO.test(n.name)) return false;
+    if (filterKind === 'archive' && !ARCHIVE.test(n.name)) return false;
+    if (filterKind === 'large' && (Number(n.size) || 0) < 1073741824) return false;
+    if (searchQ && n.name.toLowerCase().indexOf(searchQ) < 0) return false;
+    return true;
+  }
+  function visibleFiles() {
+    if (searchQ || filterKind !== 'all') {
+      return flatAll(parsed.tree || []).filter(matchFilter);
+    }
+    return curNodes.filter(n => !n.dir);
+  }
+  function openBrowser() {
+    if (!parsed) return;
+    sel.clear();
+    pathStack = [];
+    filterKind = 'all'; searchQ = '';
+    $('shSearch').value = '';
+    $('shChips').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.filter === 'all'));
+    curNodes = parsed.tree || [];
+    $('sheetMask').classList.add('show');
+    renderBrowser();
+  }
+  function closeBrowser() { $('sheetMask').classList.remove('show'); }
+  $('shClose').onclick = closeBrowser;
+  $('sheetMask').addEventListener('click', (e) => { if (e.target === $('sheetMask')) closeBrowser(); });
+  $('shBack').onclick = () => {
+    if (searchQ || filterKind !== 'all') {
+      searchQ = ''; filterKind = 'all';
+      $('shSearch').value = '';
+      $('shChips').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.filter === 'all'));
+      renderBrowser();
+    } else if (pathStack.length) {
+      const prev = pathStack.pop();
+      curNodes = prev.nodes;
+      renderBrowser();
+    } else closeBrowser();
+  };
+  $('shSearch').oninput = () => { searchQ = $('shSearch').value.trim().toLowerCase(); renderBrowser(); };
+  $('shChips').querySelectorAll('.chip').forEach(c => c.onclick = () => {
+    filterKind = c.dataset.filter;
+    $('shChips').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
+    renderBrowser();
+  });
+  $('shSelectAll').onclick = () => {
+    visibleFiles().forEach(n => sel.set(n.fid, flatItem(n)));
+    renderBrowser();
+  };
+  $('shInvert').onclick = () => {
+    visibleFiles().forEach(n => sel.has(n.fid) ? sel.delete(n.fid) : sel.set(n.fid, flatItem(n)));
+    renderBrowser();
+  };
+  $('shClearSel').onclick = () => { sel.clear(); renderBrowser(); };
+  function flatItem(n) {
+    return { fid: n.fid, fid_token: n.fid_token || '', pdir_fid: n.pdir_fid || '',
+      name: n.name, size: n.size || 0, relpath: n.relpath || n.name };
+  }
+  function renderBrowser() {
+    const flatMode = !!(searchQ || filterKind !== 'all');
+    const title = flatMode ? '筛选结果' : (pathStack.length ? pathStack[pathStack.length - 1].name : (parsed.title || '文件列表'));
+    $('shTitle').textContent = title;
+    // Only show the left button when there is somewhere to go back to;
+    // at root the top-right 关闭 is the single close button.
+    $('shBack').hidden = !(flatMode || pathStack.length);
+    $('shBack').textContent = '返回';
+    $('shCrumb').innerHTML = flatMode
+      ? '<button type="button" id="shExitFlat">退出筛选</button><span class="sep">/</span>跨目录匹配'
+      : '<button type="button" data-ci="-1">根目录</button>' +
+        pathStack.map((p, i) => '<span class="sep">/</span><button type="button" data-ci="' + i + '">' + esc(p.name) + '</button>').join('');
+    const exit = $('shExitFlat');
+    if (exit) exit.onclick = () => {
+      searchQ = ''; filterKind = 'all'; $('shSearch').value = '';
+      $('shChips').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.filter === 'all'));
+      renderBrowser();
+    };
+    $('shCrumb').querySelectorAll('button[data-ci]').forEach(b => b.onclick = () => {
+      const idx = Number(b.dataset.ci);
+      if (idx === -1) { pathStack = []; curNodes = parsed.tree || []; }
+      else { pathStack = pathStack.slice(0, idx + 1); curNodes = pathStack[idx].nodes; }
+      renderBrowser();
+    });
+
+    let rows = [];
+    if (flatMode) {
+      rows = flatAll(parsed.tree || []).filter(matchFilter).map((n, i) => {
+        const on = sel.has(n.fid);
+        return '<div class="frow" data-fi="' + i + '">' +
+          '<div class="ic">📄</div><div class="info"><div class="fn">' + esc(n.name) + '</div>' +
+          '<div class="fs">' + fmt(n.size) + (fdate(n.mtime) ? ' · ' + fdate(n.mtime) : '') +
+          (n.relpath ? ' · ' + esc(n.relpath.replace(/\/[^/]*$/, '')) : '') + '</div></div>' +
+          '<div class="chk' + (on ? ' on' : '') + '">✓</div>' +
+          '<button class="dlone" data-dl="' + i + '" type="button" title="下到手机">⬇</button></div>';
+      });
+      $('shList').innerHTML = rows.join('') || '<div class="empty">没有匹配的文件</div>';
+      const fmatch = flatAll(parsed.tree || []).filter(matchFilter);
+      $('shList').querySelectorAll('[data-fi]').forEach(el => el.onclick = () => {
+        const n = fmatch[Number(el.dataset.fi)];
+        if (sel.has(n.fid)) sel.delete(n.fid); else sel.set(n.fid, flatItem(n));
+        renderBrowser();
+      });
+      $('shList').querySelectorAll('[data-dl]').forEach(el => el.onclick = (e) => {
+        e.stopPropagation();
+        phoneDownload([flatItem(fmatch[Number(el.dataset.dl)])]);
+      });
+    } else {
+      rows = curNodes.map((n, i) => {
+        if (n.dir) {
+          const sz = dirSize(n), cnt = (flatAll(n.children).length);
+          return '<div class="frow dir" data-di="' + i + '">' +
+            '<div class="ic">📁</div><div class="info"><div class="fn">' + esc(n.name) + '</div>' +
+            '<div class="fs">文件夹 · ' + cnt + ' 个文件' + (sz ? ' · ' + fmt(sz) : '') +
+            (fdate(n.mtime) ? ' · ' + fdate(n.mtime) : '') + '</div></div><span class="fs">›</span></div>';
+        }
+        const on = sel.has(n.fid);
+        return '<div class="frow" data-fi="' + i + '">' +
+          '<div class="ic">📄</div><div class="info"><div class="fn">' + esc(n.name) + '</div>' +
+          '<div class="fs">' + fmt(n.size) + (fdate(n.mtime) ? ' · ' + fdate(n.mtime) : '') + '</div></div>' +
+          '<div class="chk' + (on ? ' on' : '') + '">✓</div>' +
+          '<button class="dlone" data-dl="' + i + '" type="button" title="下到手机">⬇</button></div>';
+      });
+      $('shList').innerHTML = rows.join('') || '<div class="empty">此目录为空</div>';
+      $('shList').querySelectorAll('[data-di]').forEach(el => el.onclick = () => {
+        const n = curNodes[Number(el.dataset.di)];
+        pathStack.push({ nodes: curNodes, name: n.name });
+        curNodes = n.children || [];
+        renderBrowser();
+      });
+      $('shList').querySelectorAll('[data-fi]').forEach(el => el.onclick = () => {
+        const n = curNodes[Number(el.dataset.fi)];
+        if (sel.has(n.fid)) sel.delete(n.fid); else sel.set(n.fid, flatItem(n));
+        renderBrowser();
+      });
+      $('shList').querySelectorAll('[data-dl]').forEach(el => el.onclick = (e) => {
+        e.stopPropagation();
+        phoneDownload([flatItem(curNodes[Number(el.dataset.dl)])]);
+      });
+    }
+    updateSelBar();
+  }
+  function updateSelBar() {
+    let total = 0;
+    sel.forEach(v => total += Number(v.size) || 0);
+    $('shSelN').textContent = sel.size;
+    $('shSelSize').textContent = fmt(total);
+    if (destFree > 0 && total > destFree) {
+      $('shSpaceWarn').hidden = false;
+      $('shSpaceWarn').textContent = '所选超过目标盘剩余 ' + fmt(destFree);
+    } else {
+      $('shSpaceWarn').hidden = true;
+    }
+  }
+  $('shStart').onclick = async () => {
+    if (!sel.size) return toast('先勾选要下载的文件', 'err');
+    try {
+      const j = await api('/api/tasks', {
+        pan: parsed.pan, pwd_id: parsed.pwd_id, passcode: parsed.passcode || '',
+        items: Array.from(sel.values()), dest_dir: destDir || '',
+      });
+      if (j.error) throw new Error(j.error);
+      closeBrowser();
+      $('link').value = '';
+      toast('已添加 ' + (j.created || []).length + ' 个任务到电脑' + (j.warning ? ' · ' + j.warning : ''), 'ok');
+      switchTab('tasks');
+    } catch (e) { toast('创建任务失败：' + e.message, 'err'); }
+  };
+  // M3: PC signs the anonymous CDN url and streams it through same-origin /dl/<id>
+  // so the phone browser downloads straight into its own storage (no CORS/Referer issues).
+  async function phoneDownload(items) {
+    if (!items || !items.length) return toast('先勾选要下载的文件', 'err');
+    if (items.length > 20) return toast('单次最多 20 个，请分批下到手机', 'err');
+    try {
+      const j = await api('/api/sign', {
+        pan: parsed.pan, pwd_id: parsed.pwd_id, passcode: parsed.passcode || '', items,
+      });
+      const ok = (j.tickets || []).filter(t => t.url);
+      const bad = (j.tickets || []).filter(t => !t.url);
+      if (!ok.length) return toast('签名失败：' + ((bad[0] || {}).error || '未知错误'), 'err');
+      toast('已开始下载 ' + ok.length + ' 个文件到手机（存手机下载目录）', 'ok');
+      for (let i = 0; i < ok.length; i++) {
+        const t = ok[i];
+        const a = document.createElement('a');
+        a.href = t.url; a.download = t.name; a.rel = 'noopener';
+        document.body.appendChild(a); a.click(); a.remove();
+        if (i < ok.length - 1) await new Promise(r => setTimeout(r, 350));
+      }
+      if (bad.length) toast('另有 ' + bad.length + ' 个签名失败，已跳过', 'err');
+    } catch (e) { toast('下到手机失败：' + e.message, 'err'); }
+  }
+  $('shToPhone').onclick = () => phoneDownload(Array.from(sel.values()));
+
+  // ---------- history
+  async function loadHistory() {
+    try {
+      const j = await api('/api/history');
+      const items = j.items || [];
+      $('histCount').textContent = items.length + ' 条';
+      $('histClearRow').hidden = !items.length;
+      $('history').innerHTML = items.length ? items.slice(0, 60).map(h =>
+        '<div class="hrow" data-hid="' + esc(h.id) + '">' +
+        '<div class="nm">' + esc(h.name) + '</div>' +
+        '<div class="sub">' + fmt(h.size) + ' · ' + esc((h.time || '').slice(0, 16)) + '</div>' +
+        '<div class="acts">' +
+        '<button class="btn sm soft" data-hact="reveal" type="button">定位文件</button>' +
+        '<button class="btn sm" data-hact="redownload" type="button">重新下载</button></div></div>'
+      ).join('') : '<div class="empty"><span class="clover">🍀</span>还没有历史记录</div>';
+      $('history').querySelectorAll('[data-hact]').forEach(b => b.onclick = async () => {
+        const id = b.closest('[data-hid]').dataset.hid;
+        const act = b.dataset.hact;
+        const jj = await api('/api/history/' + act, { id });
+        if (act === 'redownload') toast((jj.created || []).length ? '已重新加入下载' : (jj.error || '无法重下'), jj.created && jj.created.length ? 'ok' : 'err');
+        else toast(jj.ok ? '已在电脑打开所在目录' : (jj.error || '文件不存在'), jj.ok ? 'ok' : 'err');
+      });
+    } catch (_) {}
+  }
+  $('histClear').onclick = async () => {
+    if (!confirm('确定清空下载历史吗？（不会删除已下载的文件）')) return;
+    await api('/api/history/clear', {});
+    toast('历史已清空');
+    loadHistory();
+  };
+
+  // ---------- settings
+  const BOOLS = ['sSound', 'sNotify', 'sVerify'];
+  async function loadSettings() {
+    try {
+      const j = await api('/api/settings');
+      const s = j.settings || {};
+      $('sMaxConcurrent').value = s.max_concurrent || 2;
+      $('sNSlots').value = s.n_slots || 12;
+      $('sConnPerSlot').value = s.conn_per_slot || 48;
+      $('sSpeedLimit').value = s.speed_limit_mb || 0;
+      $('sAfterAll').value = s.after_all || 'none';
+      $('sSound').classList.toggle('on', !!s.sound_on_done);
+      $('sNotify').classList.toggle('on', phoneNotify);
+      $('sVerify').classList.toggle('on', !!s.verify_done);
+    } catch (_) {}
+    await refreshPair(true);
+  }
+  BOOLS.forEach(id => $(id).onclick = () => {
+    const on = $(id).classList.toggle('on');
+    if (id === 'sNotify') { phoneNotify = on; localStorage.setItem(NOTIFYKEY, on ? '1' : '0'); if (on) requestNotifyPermission(); }
+  });
+  $('saveSettings').onclick = async () => {
+    const body = {
+      max_concurrent: Number($('sMaxConcurrent').value) || 2,
+      n_slots: Number($('sNSlots').value) || 12,
+      conn_per_slot: Number($('sConnPerSlot').value) || 48,
+      speed_limit_mb: Number($('sSpeedLimit').value) || 0,
+      after_all: $('sAfterAll').value,
+      sound_on_done: $('sSound').classList.contains('on'),
+      verify_done: $('sVerify').classList.contains('on'),
+    };
+    await api('/api/settings', body);
+    toast('偏好已保存', 'ok');
+  };
+  $('copyPair').onclick = async () => {
+    const txt = $('pairUrl').textContent;
+    try { await navigator.clipboard.writeText(txt); toast('地址已复制', 'ok'); }
+    catch (_) { toast('请长按上方地址复制'); }
+  };
+  $('rePair').onclick = () => refreshPair(false);
+  $('testPush').onclick = () => {
+    requestNotifyPermission();
+    chime(); vibrate();
+    toast('测试通知：推送链路正常', 'ok');
+    popNotification('KLEE · 测试通知', '下载完成时会这样提醒你', 'klee-test');
+    bumpUnread();
+  };
+  $('pcLinkGo').onclick = () => {
+    const v = ($('pcLinkInput').value || '').trim();
+    if (!/^https?:\/\/[^\s]+/i.test(v)) return toast('请粘贴电脑上的配对链接（http:// 开头）', 'err');
+    if (v.indexOf(location.origin) === 0) return toast('这就是当前这台电脑', 'ok');
+    location.href = v;
+  };
+
+  let healthTimer = null;
+  function bootWithToken() {
+    try { if (es) es.close(); } catch (_) {}
+    connectSSE();
+    refreshPair(true);
+    if (!healthTimer) healthTimer = setInterval(() => { if (TOKEN) refreshPair(true); }, 60000);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && TOKEN) refreshPair(true);
+  });
+
+  // ---------- share target / incoming link from URL
+  const incoming = QS.get('text') || QS.get('url') || '';
+  if (incoming) {
+    switchTab('send');
+    $('link').value = incoming;
+    try { history.replaceState(null, '', location.pathname); } catch (_) {}
+  }
+
+  // restore local dest dir preference (only if still valid)
+  const savedDest = localStorage.getItem('klee_dest_dir');
+  if (savedDest) destDir = savedDest;
+
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+
+  if (!TOKEN) {
+    setConn(false, '未配对');
+    banner('尚未配对，点此输入电脑上的 6 位配对码', 'err', '输入配对码', openPairCode);
+    openPairCode();
+  } else {
+    if (localStorage.getItem('klee_pair_invalid') === '1') {
+      banner('上次配对已失效，请重新配对', 'err', '重新配对', repair);
+    }
+    bootWithToken();
+  }
+})();
 </script>
 </body>
 </html>

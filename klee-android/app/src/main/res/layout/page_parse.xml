@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:paddingStart="16dp"
+    android:paddingTop="4dp"
+    android:paddingEnd="16dp"
+    android:paddingBottom="6dp">
+
+    <EditText
+        android:id="@+id/etLink"
+        android:layout_width="match_parent"
+        android:layout_height="46dp"
+        android:background="@drawable/bg_input"
+        android:hint="粘贴夸克 / UC 分享链接，如 pan.quark.cn/s/…"
+        android:imeOptions="actionGo"
+        android:inputType="textUri"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:singleLine="true"
+        android:textSize="13sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/btnParse"
+            style="@style/BtnText"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn_soft"
+            android:text="解析"
+            android:textColor="@color/klee_primary" />
+
+        <TextView
+            android:id="@+id/btnDownload"
+            style="@style/BtnText"
+            android:layout_width="0dp"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn_primary"
+            android:text="开始下载"
+            android:textColor="#FFFFFF" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:text="粘贴分享链接后点「解析」"
+        android:textColor="@color/klee_text2"
+        android:textSize="12sp" />
+
+    <LinearLayout
+        android:id="@+id/parseTools"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <EditText
+            android:id="@+id/etSearch"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_input"
+            android:hint="搜索文件名…"
+            android:inputType="text"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:singleLine="true"
+            android:textSize="12.5sp" />
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/chipAll"
+                    style="@style/ChipText"
+                    android:background="@drawable/bg_chip_on"
+                    android:text="全部"
+                    android:textColor="#FFFFFF" />
+
+                <TextView
+                    android:id="@+id/chipVideo"
+                    style="@style/ChipText"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_chip_off"
+                    android:text="视频"
+                    android:textColor="@color/klee_text2" />
+
+                <TextView
+                    android:id="@+id/chipArchive"
+                    style="@style/ChipText"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_chip_off"
+                    android:text="压缩包"
+                    android:textColor="@color/klee_text2" />
+
+                <TextView
+                    android:id="@+id/chipApk"
+                    style="@style/ChipText"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_chip_off"
+                    android:text="安装包"
+                    android:textColor="@color/klee_text2" />
+
+                <TextView
+                    android:id="@+id/chipLarge"
+                    style="@style/ChipText"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_chip_off"
+                    android:text="≥100MB"
+                    android:textColor="@color/klee_text2" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnUp"
+                style="@style/BtnText"
+                android:layout_height="32dp"
+                android:background="@drawable/bg_btn_line"
+                android:text="返回上级"
+                android:textColor="@color/klee_text2"
+                android:textSize="11.5sp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvCrumb"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:ellipsize="start"
+                android:singleLine="true"
+                android:textColor="@color/klee_text3"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnSelectAll"
+                style="@style/BtnText"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_btn_line"
+                android:text="全选当前"
+                android:textColor="@color/klee_text2" />
+
+            <TextView
+                android:id="@+id/btnClearSel"
+                style="@style/BtnText"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_btn_line"
+                android:text="清空选择"
+                android:textColor="@color/klee_text2" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvFiles"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="6dp"
+        android:layout_weight="1"
+        android:clipToPadding="false" />
+</LinearLayout>

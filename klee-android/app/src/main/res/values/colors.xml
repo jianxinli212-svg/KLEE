@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="klee_bg">#FFF8EF</color>
+    <color name="klee_primary">#E86A33</color>
+    <color name="klee_primary_soft">#F8DCCB</color>
+    <color name="klee_text">#3A2E26</color>
+    <color name="klee_text2">#7A6455</color>
+    <color name="klee_text3">#A89583</color>
+    <color name="klee_line">#EADBCB</color>
+    <color name="klee_card">#FFFFFF</color>
+    <color name="klee_ok">#2E9E5B</color>
+    <color name="klee_err">#D9534F</color>
+</resources>

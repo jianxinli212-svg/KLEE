@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Klee" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorPrimary">#E86A33</item>
+        <item name="colorPrimaryDark">#C8551F</item>
+        <item name="colorAccent">#E86A33</item>
+        <item name="android:windowBackground">@color/klee_bg</item>
+        <item name="android:statusBarColor">@color/klee_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:textColorPrimary">@color/klee_text</item>
+        <item name="android:textColorHint">@color/klee_text3</item>
+    </style>
+
+    <style name="BtnText">
+        <item name="android:layout_height">38dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textSize">12.5sp</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:paddingStart">10dp</item>
+        <item name="android:paddingEnd">10dp</item>
+    </style>
+
+    <style name="ChipText">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">30dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:textSize">11.5sp</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+</resources>

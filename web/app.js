@@ -52,7 +52,10 @@ const els = {
   subInput: $('subInput'), subAddBtn: $('subAddBtn'), subList: $('subList'), subScanBtn: $('subScanBtn'),
   setUcCookie: $('setUcCookie'), setWebhook: $('setWebhook'), setWebhookEvents: $('setWebhookEvents'),
   setSubInterval: $('setSubInterval'), setRemote: $('setRemote'), remoteUrlRow: $('remoteUrlRow'),
-  remoteUrl: $('remoteUrl'), copyRemoteUrl: $('copyRemoteUrl'), setFsync: $('setFsync'),
+  remoteUrl: $('remoteUrl'), copyRemoteUrl: $('copyRemoteUrl'), remoteQrRow: $('remoteQrRow'),
+  remoteQr: $('remoteQr'), remoteGuide: $('remoteGuide'), enableRemoteBtn: $('enableRemoteBtn'),
+  pairCodeVal: $('pairCodeVal'), pairCodeTtl: $('pairCodeTtl'),
+  setFsync: $('setFsync'),
   setUnzipArc: $('setUnzipArc'), setMediaInfo: $('setMediaInfo'), setPostCmd: $('setPostCmd'),
   setWatchdog: $('setWatchdog'), openLogsBtn: $('openLogsBtn'),
   exportQueueBtn: $('exportQueueBtn'), importQueueBtn: $('importQueueBtn'),
@@ -916,12 +919,13 @@ async function openSettings() {
     els.setPostCmd.value = s.post_cmd || '';
     els.setWatchdog.checked = s.watchdog !== false;
     refreshRemoteUrl();
+    startPairCodeTimer();
     applyUiScale(s.ui_scale || 100);
     openModalSmooth(els.settingsMask);
     els.setDest.focus();
   } catch (_) {}
 }
-function closeSettings() { closeModalSmooth(els.settingsMask); }
+function closeSettings() { stopPairCodeTimer(); closeModalSmooth(els.settingsMask); }
 
 els.settingsBtn.addEventListener('click', openSettings);
 els.settingsClose.addEventListener('click', closeSettings);
@@ -980,7 +984,6 @@ els.settingsSave.addEventListener('click', async () => {
     webhook_url: els.setWebhook.value.trim(),
     webhook_events: els.setWebhookEvents.value,
     sub_interval_h: parseInt(els.setSubInterval.value, 10) || 6,
-    remote_enabled: els.setRemote.checked,
     fsync_chunks: els.setFsync.checked,
     unzip_archive: els.setUnzipArc.checked,
     media_info: els.setMediaInfo.checked,
@@ -995,6 +998,7 @@ els.settingsSave.addEventListener('click', async () => {
     if (!r.ok) throw new Error('保存失败');
     closeSettings();
     toast('设置已保存', 'ok');
+    refreshRemoteUrl();
     poll();
   } catch (e) {
     toast(e.message || '保存失败', 'err');
@@ -1527,21 +1531,59 @@ els.gSearchList.addEventListener('click', async (e) => {
 });
 
 /* ---------- v1.9: subscriptions, remote console, queue import/export ---------- */
+let pairCodeTimer = null;
+function startPairCodeTimer() {
+  stopPairCodeTimer();
+  pairCodeTimer = setInterval(refreshRemoteUrl, 5000);
+}
+function stopPairCodeTimer() {
+  if (pairCodeTimer) { clearInterval(pairCodeTimer); pairCodeTimer = null; }
+}
 async function refreshRemoteUrl() {
   try {
-    const j = await (await fetch('/api/remote/status')).json();
-    els.remoteUrlRow.hidden = !j.running;
-    els.remoteUrl.value = j.url || '';
-  } catch (_) { els.remoteUrlRow.hidden = true; }
+    const j = await (await fetch('/api/remote/pair')).json();
+    const on = !!j.url;
+    els.setRemote.checked = on;
+    els.remoteGuide.hidden = on;
+    els.remoteUrlRow.hidden = !on;
+    els.remoteQrRow.hidden = !on;
+    if (els.remoteUrl.value !== (j.url || '')) els.remoteUrl.value = j.url || '';
+    const qr = j.qr_svg || '';
+    if (els.remoteQr.dataset.sig !== qr) {
+      els.remoteQr.dataset.sig = qr;
+      els.remoteQr.innerHTML = qr;
+    }
+    if (els.pairCodeVal) {
+      const code = j.pair_code || '';
+      els.pairCodeVal.textContent = code ? (code.slice(0, 3) + ' ' + code.slice(3)) : '------';
+    }
+    if (els.pairCodeTtl) {
+      const t = Number(j.pair_code_ttl) || 0;
+      els.pairCodeTtl.textContent = on ? ('5 分钟自动换 · 剩 ' + Math.max(0, Math.ceil(t / 60)) + ' 分钟') : '';
+    }
+  } catch (_) {
+    els.remoteGuide.hidden = false;
+    els.remoteUrlRow.hidden = true;
+    els.remoteQrRow.hidden = true;
+  }
+}
+async function toggleRemote(enable) {
+  try {
+    const r = await fetch('/api/settings', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ remote_enabled: enable }),
+    });
+    if (!r.ok) throw new Error('fail');
+    await refreshRemoteUrl();
+    toast(enable ? '手机遥控已开启，扫码即可配对' : '手机遥控已关闭', 'ok');
+  } catch (_) { toast('切换手机遥控失败', 'err'); refreshRemoteUrl(); }
 }
 els.copyRemoteUrl.addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(els.remoteUrl.value); toast('局域网地址已复制', 'ok'); }
   catch (_) { els.remoteUrl.select(); document.execCommand('copy'); toast('已复制', 'ok'); }
 });
-els.setRemote.addEventListener('change', async () => {
-  if (!els.setRemote.checked) { els.remoteUrlRow.hidden = true; return; }
-  toast('保存设置后生效，设置里会显示手机访问地址', 'ok');
-});
+els.setRemote.addEventListener('change', () => toggleRemote(els.setRemote.checked));
+els.enableRemoteBtn.addEventListener('click', () => toggleRemote(true));
 
 async function openSubs() {
   openModalSmooth(els.subMask);

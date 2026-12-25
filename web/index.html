@@ -114,7 +114,7 @@
           <div class="empty-tags mono">
             <span>免登录</span><span>不限大小</span><span>多直链加速</span>
           </div>
-          <div class="empty-ver mono">KLEE v1.10.5 · 蒙德炸鱼大王 制作</div>
+          <div class="empty-ver mono">KLEE v1.11.0 · 蒙德炸鱼大王 制作</div>
         </div>
         <div class="skel-wrap" id="skelWrap" hidden aria-hidden="true">
           <div class="skel-row"><i class="sk-cb"></i><i class="sk-ic"></i><i class="sk-t w70"></i><i class="sk-s"></i></div>
@@ -285,7 +285,7 @@
         <div class="ext-row">
           <span class="switch-text">
             <span class="field-label">版本更新</span>
-            <span class="field-sub" id="updText">当前 v1.10.5</span>
+            <span class="field-sub" id="updText">当前 v1.11.0</span>
           </span>
           <span class="row-right">
             <button class="btn-ghost btn-sm" id="checkUpdBtn" type="button">检查更新</button>
@@ -302,6 +302,28 @@
         </span>
         <input type="checkbox" id="setAutoUpdate" class="switch">
       </label>
+      <label class="switch-row"><span class="switch-text"><span class="field-label">手机局域网控制</span><span class="field-sub">开启即生效：同 Wi-Fi 下手机扫码即可贴链接、看进度、管任务（随机 token 保护）</span></span><input type="checkbox" id="setRemote" class="switch"></label>
+      <div class="pair-guide" id="remoteGuide">
+        <span>开启上方开关，即可生成手机配对二维码（无需再点保存）。</span>
+        <button class="btn-ghost btn-sm" id="enableRemoteBtn" type="button">一键开启并生成二维码</button>
+      </div>
+      <div class="ext-row" id="remoteUrlRow" hidden>
+        <input id="remoteUrl" class="input mono" type="text" readonly>
+        <button class="btn-ghost btn-sm" id="copyRemoteUrl" type="button">复制</button>
+      </div>
+      <div class="pair-box" id="remoteQrRow" hidden>
+        <div class="pair-qr" id="remoteQr"></div>
+        <div class="pair-tip">
+          <b>手机扫码配对</b>
+          <span>用手机相机或浏览器扫一扫，自动打开 KLEE 手机遥控并配对（需同一 Wi-Fi）。</span>
+          <span>也可在手机浏览器手动输入上方地址，或点「添加到主屏幕」当 App 用。</span>
+          <div class="pair-code">
+            <span>免扫码配对码</span>
+            <b id="pairCodeVal">------</b>
+            <span class="pair-code-ttl" id="pairCodeTtl"></span>
+          </div>
+        </div>
+      </div>
       <details class="adv-details">
         <summary>高级设置 · 挂机 / 限速 / 自动化</summary>
         <div class="adv-body">
@@ -369,11 +391,6 @@
             </div>
             <span class="field-sub">最后一个数字是订阅自动扫描间隔（小时）</span>
           </div>
-          <label class="switch-row"><span class="switch-text"><span class="field-label">手机局域网控制</span><span class="field-sub">开启后同 Wi-Fi 下手机可贴链接、看进度、暂停/继续（必须带随机 token）</span></span><input type="checkbox" id="setRemote" class="switch"></label>
-          <div class="ext-row" id="remoteUrlRow" hidden>
-            <input id="remoteUrl" class="input mono" type="text" readonly>
-            <button class="btn-ghost btn-sm" id="copyRemoteUrl" type="button">复制</button>
-          </div>
           <label class="switch-row"><span class="switch-text"><span class="field-label">分片写后 fsync</span><span class="field-sub">掉电保护，速度略降，默认关</span></span><input type="checkbox" id="setFsync" class="switch"></label>
           <label class="switch-row"><span class="switch-text"><span class="field-label">自动解压 .rar / .7z</span><span class="field-sub">需本机已装 7-Zip / WinRAR，未安装则自动跳过</span></span><input type="checkbox" id="setUnzipArc" class="switch"></label>
           <label class="switch-row"><span class="switch-text"><span class="field-label">识别视频分辨率与时长</span><span class="field-sub">本机有 ffprobe 时写入历史记录</span></span><input type="checkbox" id="setMediaInfo" class="switch"></label>
@@ -396,7 +413,7 @@
           <div id="selfTestResult" class="upd-notes" hidden></div>
         </div>
       </details>
-      <p class="hint ver-line">KLEE v1.10.5 · 蒙德炸鱼大王 制作</p>
+      <p class="hint ver-line">KLEE v1.11.0 · 蒙德炸鱼大王 制作</p>
     </div>
     <div class="modal-foot">
       <button class="btn-ghost btn-quit" id="quitBtn" type="button">退出 KLEE</button>
@@ -628,7 +645,7 @@
         <div class="tut-cards">
           <div class="tut-card"><div class="tut-card-t">隐藏到托盘 ≠ 退出</div><div class="tut-card-d">点托盘图标按钮（下载箭头图标）或点「×」后选「隐藏到托盘」，窗口收起但下载继续在后台跑。点任务栏托盘里的四叶草图标即可唤回。</div></div>
           <div class="tut-card"><div class="tut-card-t">彻底退出怎么点</div><div class="tut-card-d">点「×」后选「退出 KLEE」，或在托盘图标右键菜单里退出。直接退出时任务会安全暂停，下次打开自动续传；崩溃守护也可在设置里开关。</div></div>
-          <div class="tut-card"><div class="tut-card-t">手机局域网控制</div><div class="tut-card-d">设置里开启「手机局域网控制」后，同一 Wi-Fi 下的手机浏览器打开设置里给出的地址（自带随机 token），就能躺着贴链接、看进度、暂停/继续。</div></div>
+          <div class="tut-card"><div class="tut-card-t">手机遥控与扫码配对</div><div class="tut-card-d">设置里开启「手机局域网控制」后会出现配对二维码，同一 Wi-Fi 下用手机扫一扫即可打开 KLEE 手机遥控：贴链接、进文件夹勾选、看实时进度、管任务、查历史，还能「添加到主屏幕」当 App 用。</div></div>
           <div class="tut-card"><div class="tut-card-t">这份教程随时能再看</div><div class="tut-card-d">点顶栏齿轮左边的「?」按钮，或设置底部的「新手教程」即可重新打开。按 Esc 或点空白处随时关闭。</div></div>
         </div>
       </section>
