@@ -16,6 +16,7 @@
         android:allowBackup="true"
         android:icon="@drawable/ic_launcher"
         android:label="KLEE"
+        android:usesCleartextTraffic="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.Klee">
 
@@ -33,6 +34,10 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".RemoteActivity"
+            android:exported="false" />
 
         <service
             android:name=".DownloadService"

@@ -89,6 +89,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvSetSeg: TextView
     private lateinit var tvSetDir: TextView
     private lateinit var tvSetSubs: TextView
+    private lateinit var tvSetRemote: TextView
     private lateinit var tvDlSpeed: TextView
     private lateinit var tvDlSub: TextView
     private lateinit var tvDlConn: TextView
@@ -175,6 +176,10 @@ class MainActivity : AppCompatActivity() {
         ) {
             ui.postDelayed({ scanSubs(subsAuto, null, true) }, 1800)
         }
+        if (!KleePrefs.tutorialShown(this)) {
+            KleePrefs.setTutorialShown(this, true)
+            ui.postDelayed({ showTutorial(0) }, 450)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -236,6 +241,7 @@ class MainActivity : AppCompatActivity() {
         tvSetSeg = findViewById(R.id.tvSetSeg)
         tvSetDir = findViewById(R.id.tvSetDir)
         tvSetSubs = findViewById(R.id.tvSetSubs)
+        tvSetRemote = findViewById(R.id.tvSetRemote)
     }
 
     private fun setupParsePage() {
@@ -339,6 +345,34 @@ class MainActivity : AppCompatActivity() {
             loadHistory()
             toast("已清空下载记录（文件仍在手机里）")
         }
+        findViewById<View>(R.id.rowRemote).setOnClickListener {
+            startActivity(Intent(this, RemoteActivity::class.java))
+        }
+        findViewById<View>(R.id.rowTutorial).setOnClickListener { showTutorial(0) }
+    }
+
+    /** 5-step first-run tutorial, also reachable from Settings. */
+    private fun showTutorial(step: Int) {
+        val pages = arrayOf(
+            Pair("① 解析分享", "复制夸克 / UC 分享链接（带提取码也行），粘贴到输入框，点「解析」。\n解析出文件树后可以搜索、按类型筛选、进文件夹。"),
+            Pair("② 选择文件", "勾选要下载的文件（支持跨文件夹勾选），点「开始下载」。\n大文件自动多线程分段并发（默认 16 线程，可在「设置 → 并发分片」调到 64）。"),
+            Pair("③ 看进度", "「下载」页顶部大号数字是实时总速度，右上角「⚡ N 线程」是并发数。\n每个任务可单独暂停 / 继续 / 取消，断网或退出后再继续会断点续传。"),
+            Pair("④ 下载完成", "完成后会自动跳到「已下载」页（带保存路径）；\n任务卡和「已下载」页都能「打开文件」「打开目录」，通知栏也会提醒并可一键打开文件。"),
+            Pair("⑤ 更多设置", "「设置」页：仅 Wi-Fi 下载 / 限速 / 并发分片 / 自动归类 / 自动解压 / 保存目录 / 订阅追更。\n「遥控电脑」可连同一 Wi-Fi 下的电脑 KLEE，用手机遥控电脑下载。")
+        )
+        if (step >= pages.size) return
+        val (title, body) = pages[step]
+        val b = AlertDialog.Builder(this)
+            .setTitle("新手教程  " + (step + 1) + "/" + pages.size + " · " + title)
+            .setMessage(body)
+            .setCancelable(false)
+        if (step == pages.size - 1) {
+            b.setPositiveButton("开始使用") { _, _ -> }
+        } else {
+            b.setPositiveButton("下一步") { _, _ -> showTutorial(step + 1) }
+            b.setNegativeButton("跳过") { _, _ -> }
+        }
+        b.show()
     }
 
     /** Refresh the settings page controls from prefs. */
@@ -358,6 +392,7 @@ class MainActivity : AppCompatActivity() {
         tvSetDir.text = if (tree.isEmpty()) "Download/KLEE" else KleePrefs.treeLabel(this).ifEmpty { "自定义" }
         val subN = Subs.load(this).size
         tvSetSubs.text = if (subN > 0) "$subN 个订阅" else "未订阅"
+        tvSetRemote.text = if (KleePrefs.remoteUrl(this).isEmpty()) "未配对" else "已配对"
         syncingSettings = false
     }
 

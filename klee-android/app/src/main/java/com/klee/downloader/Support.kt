@@ -65,6 +65,20 @@ object KleePrefs {
         p(ctx).edit().putLong("last_sub_scan", v).apply()
     }
 
+    /** Paired PC remote url (http://ip:port/?token=...), empty = not paired. */
+    fun remoteUrl(ctx: Context): String = p(ctx).getString("remote_url", "") ?: ""
+
+    fun setRemoteUrl(ctx: Context, v: String) {
+        p(ctx).edit().putString("remote_url", v).apply()
+    }
+
+    /** Whether the first-launch tutorial has been shown once. */
+    fun tutorialShown(ctx: Context): Boolean = p(ctx).getBoolean("tutorial_shown", false)
+
+    fun setTutorialShown(ctx: Context, v: Boolean) {
+        p(ctx).edit().putBoolean("tutorial_shown", v).apply()
+    }
+
     /** Concurrent byte-range segments (connections) per big file: 4 / 8 / 16 / 32 / 64. */
     fun segCount(ctx: Context): Int = p(ctx).getInt("seg_count", 16).let { if (it < 2) 16 else it.coerceAtMost(64) }
 

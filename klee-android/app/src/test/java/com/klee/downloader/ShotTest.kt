@@ -8,6 +8,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -38,6 +39,7 @@ class ShotTest {
 
     @Test
     fun shootTabs() {
+        KleePrefs.setTutorialShown(RuntimeEnvironment.getApplication(), true)
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
         val a = c.get()
         shot(a, R.id.tabParse, "tab_parse.png")
