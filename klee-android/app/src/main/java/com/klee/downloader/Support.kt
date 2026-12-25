@@ -65,11 +65,11 @@ object KleePrefs {
         p(ctx).edit().putLong("last_sub_scan", v).apply()
     }
 
-    /** Concurrent byte-range segments per big file (4 / 8 / 16). */
-    fun segCount(ctx: Context): Int = p(ctx).getInt("seg_count", 8).let { if (it < 2) 8 else it }
+    /** Concurrent byte-range segments (connections) per big file: 4 / 8 / 16 / 32 / 64. */
+    fun segCount(ctx: Context): Int = p(ctx).getInt("seg_count", 16).let { if (it < 2) 16 else it.coerceAtMost(64) }
 
     fun setSegCount(ctx: Context, v: Int) {
-        p(ctx).edit().putInt("seg_count", v.coerceIn(2, 16)).apply()
+        p(ctx).edit().putInt("seg_count", v.coerceIn(2, 64)).apply()
     }
 }
 

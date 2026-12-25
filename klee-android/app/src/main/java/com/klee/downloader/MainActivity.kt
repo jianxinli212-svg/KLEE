@@ -300,9 +300,9 @@ class MainActivity : AppCompatActivity() {
                 }.show()
         }
         findViewById<View>(R.id.rowSeg).setOnClickListener {
-            val labels = arrayOf("4 线程", "8 线程（推荐）", "16 线程")
-            val opts = intArrayOf(4, 8, 16)
-            val cur = opts.indexOf(KleePrefs.segCount(this)).let { if (it < 0) 1 else it }
+            val labels = arrayOf("4 线程", "8 线程", "16 线程（推荐）", "32 线程", "64 线程")
+            val opts = intArrayOf(4, 8, 16, 32, 64)
+            val cur = opts.indexOf(KleePrefs.segCount(this)).let { if (it < 0) 2 else it }
             AlertDialog.Builder(this).setTitle("大文件并发分片（≥8MB 生效）")
                 .setSingleChoiceItems(labels, cur) { d, which ->
                     KleePrefs.setSegCount(this, opts[which])

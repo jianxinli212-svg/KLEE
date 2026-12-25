@@ -159,7 +159,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="1dp"
-                    android:text="大文件（≥8MB）按分段多线程同时下载"
+                    android:text="大文件（≥8MB）分多段并发下载；夸克可叠加提速，UC 游客总限速约 2MB/s"
                     android:textColor="@color/klee_text3"
                     android:textSize="10.5sp" />
             </LinearLayout>

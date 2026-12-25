@@ -775,7 +775,7 @@ class DownloadService : Service() {
         if (total <= 0) throw FallbackToSingle()
         var segs = parseSegs(t.segState)
         if (segs == null) {
-            val n = KleePrefs.segCount(this).toLong().coerceIn(2, 16)
+            val n = KleePrefs.segCount(this).toLong().coerceIn(2, 64)
             val len = (total + n - 1) / n
             val list = ArrayList<Seg>()
             var st = 0L
