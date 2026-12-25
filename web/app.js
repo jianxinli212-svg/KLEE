@@ -620,9 +620,11 @@ const ACTIONS = {
 };
 
 function actionsHtml(t) {
-  const acts = ACTIONS[t.status] || [];
+  // NOTE: copy the shared ACTIONS array first — mutating it would append another
+  // 「边下边播」button to the template on every re-render (duplicate buttons bug).
+  const acts = (ACTIONS[t.status] || []).slice();
   const isVideo = /\.(mp4|mkv|avi|mov|flv|webm|ts|m2ts|rmvb|wmv)$/i.test(t.name || '');
-  if (isVideo && ['downloading', 'paused', 'done'].includes(t.status)) {
+  if (isVideo && ['downloading', 'paused', 'done'].includes(t.status) && !acts.some((a) => a[0] === 'play')) {
     acts.splice(1, 0, ['play', '边下边播']);
   }
   return acts.map((a) => '<button type="button" data-act="' + a[0] + '">' + a[1] + '</button>').join('');

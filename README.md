@@ -1,4 +1,4 @@
-# KLEE — 夸克 / UC 网盘下载加速器 v1.13.0
+# KLEE — 夸克 / UC 网盘下载加速器 v1.13.1
 
 粘贴夸克 / UC 分享链接 → 勾选文件 → 多直链并行下载。**不需要解析站、不需要登录账号、不限文件大小、单文件 exe 免安装。**
 
@@ -137,6 +137,10 @@
 | `.github/workflows/release.yml` | push 标签自动构建发布的 CI |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.13.1 更新（修复任务卡重复「边下边播」）
+
+- PC 端 `actionsHtml()` 之前直接 mutate 共享的 `ACTIONS[status]` 数组：视频任务每次重渲染都再塞一个「边下边播」，刷新几次后出现 2 个甚至更多同名按钮。已改为先 `.slice()` 拷贝 + 存在性判断，每条视频任务只显示一个
 
 ## v1.13.0 更新（双端启动自检更新弹窗）
 
