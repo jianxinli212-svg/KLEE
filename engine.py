@@ -577,6 +577,16 @@ class DownloadTask:
         self.n_slots = int(mgr.settings["n_slots"])
         self.conn_per_slot = int(mgr.settings["conn_per_slot"])
         self.chunk = int(mgr.settings["chunk_mb"]) * 1024 * 1024
+        if self.pan == providers.PAN_UC:
+            # UC throttles per-session total bandwidth (~2 MB/s guest) rather than scaling
+            # per auth_key like Quark: opening 576 conns starves every chunk. Cap UC slots/conns.
+            if (mgr.settings.get("uc_cookie") or "").strip():
+                self.n_slots = min(self.n_slots, 12)
+                self.conn_per_slot = min(self.conn_per_slot, 8)
+            else:
+                self.n_slots = min(self.n_slots, 8)
+                self.conn_per_slot = 1
+            self.chunk = max(self.chunk, 2 * 1024 * 1024)
         self.nchunk = max(1, (self.size + self.chunk - 1) // self.chunk)
 
         self.stop_flag = threading.Event()
@@ -2162,7 +2172,8 @@ class Manager:
                         t._finish()
                     # CDN-side throttling detection: sustained low speed while downloading
                     if t.status == "downloading":
-                        if t.speed < 6 * 1048576:
+                        thresh_mb = 0.5 if t.pan == providers.PAN_UC else 6
+                        if t.speed < thresh_mb * 1048576:
                             if not t.slow_since:
                                 t.slow_since = now
                         else:

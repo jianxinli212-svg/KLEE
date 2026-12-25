@@ -73,49 +73,74 @@ class BaseProvider:
     def sign(self, pwd_id, stoken, fid, fid_token):
         raise NotImplementedError
 
-    def build_tree(self, pwd_id, stoken, max_dirs=80, max_depth=6):
-        """Recursively walk the share, returning (tree, stats)."""
+    def build_tree(self, pwd_id, stoken, max_dirs=120, max_depth=8):
+        """Concurrent walk returning the same shape as engine.build_tree:
+        a top-level list of nodes with fid_token / relpath / pdir_fid / children.
+        (Must be a list: the frontend calls .filter() on parsed.tree directly.)"""
+        import threading
+        import time
+        from concurrent.futures import ThreadPoolExecutor
         from engine import _is_dir
-        root = {"fid": "0", "name": "", "dir": True, "children": []}
+
         stats = {"dirs": 0, "files": 0, "size": 0, "truncated": False}
-        queue = [(root, "0", 0)]
-        seen = set()
-        while queue:
-            node, pdir, depth = queue.pop(0)
-            if depth > max_depth or stats["dirs"] >= max_dirs:
-                stats["truncated"] = True
-                continue
-            page = 1
+        lock = threading.Lock()
+
+        def list_all(pdir_fid):
+            items, page = [], 1
             while True:
-                lst, total = self.detail(pwd_id, stoken, pdir, page)
-                for it in lst:
-                    fid = it.get("fid") or ""
-                    is_d = _is_dir(it)
-                    if fid and not is_d:
-                        stats["files"] += 1
-                        try:
-                            stats["size"] += int(it.get("size") or 0)
-                        except Exception:
-                            pass
-                    elif is_d:
-                        stats["dirs"] += 1
-                    child = {
-                        "fid": fid, "name": it.get("file_name") or it.get("name") or "",
-                        "size": int(it.get("size") or 0), "dir": is_d,
-                        "mtime": it.get("updated_at") or it.get("created_at") or 0,
-                        "share_fid_token": it.get("share_fid_token") or "",
-                        "pdir_fid": pdir,
-                    }
-                    if is_d:
-                        child["children"] = []
-                        if fid not in seen:
-                            seen.add(fid)
-                            queue.append((child, fid, depth + 1))
-                    node["children"].append(child)
+                lst, total = self.detail(pwd_id, stoken, pdir_fid, page)
+                items.extend(lst)
                 if page * len(lst) >= total or not lst:
                     break
                 page += 1
-        return root, stats
+                time.sleep(0.03)
+            return items
+
+        def walk(pdir_fid, relpath, depth):
+            nodes = []
+            for it in list_all(pdir_fid):
+                fid = it.get("fid") or ""
+                if not fid:
+                    continue
+                name = it.get("file_name") or it.get("name") or "?"
+                path = (relpath + "/" + name) if relpath else name
+                is_d = _is_dir(it)
+                mtime = it.get("updated_at") or it.get("created_at") or 0
+                ft = it.get("share_fid_token") or it.get("fid_token") or ""
+                if is_d:
+                    nodes.append({"fid": fid, "name": name, "dir": True, "size": 0,
+                                  "mtime": mtime, "fid_token": ft, "relpath": path,
+                                  "pdir_fid": pdir_fid, "children": []})
+                else:
+                    sz = int(it.get("size") or 0)
+                    nodes.append({"fid": fid, "name": name, "dir": False, "size": sz,
+                                  "mtime": mtime, "fid_token": ft, "relpath": path,
+                                  "pdir_fid": pdir_fid})
+                    with lock:
+                        stats["files"] += 1
+                        stats["size"] += sz
+            dirs = [n for n in nodes if n["dir"]]
+            if dirs and depth < max_depth:
+                with lock:
+                    allowed = max(0, max_dirs - stats["dirs"])
+                    take = dirs[:allowed]
+                    stats["dirs"] += len(take)
+                    if len(dirs) > allowed:
+                        stats["truncated"] = True
+                if take:
+                    with ThreadPoolExecutor(max_workers=min(8, len(take))) as ex:
+                        futs = {ex.submit(walk, n["fid"], n["relpath"], depth + 1): n for n in take}
+                        for fut, n in futs.items():
+                            try:
+                                n["children"] = fut.result()
+                            except Exception as e:
+                                n["children"] = []
+                                n["error"] = str(e)[:120]
+                for n in dirs[len(take):]:
+                    n["truncated"] = True
+            return nodes
+
+        return walk("0", "", 0), stats
 
     def find_fid_token(self, pwd_id, stoken, pdir_fid, fid):
         if not pdir_fid:
@@ -221,32 +246,42 @@ class UCProvider(BaseProvider):
 
     def sign(self, pwd_id, stoken, fid, fid_token):
         ck = self._cookie()
-        # H5 preview endpoint (same family as Quark)
-        try:
-            qs = urllib.parse.urlencode({
-                "fid": fid, "fid_token": fid_token or "", "fr": "h5", "pr": "UCBrowser",
-                "pwd_id": pwd_id, "stoken": stoken,
-            })
-            j = self._json(self.H5_ROOT + "/share/sharepage/rich_text/preview?" + qs, cookie=ck)
-            url = (j.get("data") or {}).get("download_url")
-            if url:
-                return url
-        except Exception:
-            pass
-        # pc-api file/download (supports both list and dict payload shapes)
-        j = self._json(self.API_ROOT + "/file/download?pr=UCBrowser&fr=pc", "POST", {
+        # Guest & member share download: GET rich_text/preview on pc-api.uc.cn (pr=UCBrowser, fr=pc).
+        # NOTE: host must be pc-api.uc.cn — drive.uc.cn serves the SPA HTML, not JSON.
+        qs = urllib.parse.urlencode({
+            "fid": fid, "fid_token": fid_token or "", "fr": "pc", "pr": "UCBrowser",
             "pwd_id": pwd_id, "stoken": stoken,
-            "fids": [fid], "fids_token": {fid: fid_token or ""},
-        }, ck)
-        d = j.get("data") or {}
-        if isinstance(d, list) and d:
-            url = d[0].get("download_url") or d[0].get("url")
-            if url:
-                return url
-        url = d.get("download_url") or d.get("url")
-        if url:
-            return url
-        raise PanError(j.get("message") or j.get("msg") or "UC 签直链失败 code=%s" % j.get("code"))
+        })
+        try:
+            j = self._json(self.API_ROOT + "/share/sharepage/rich_text/preview?" + qs, cookie=ck)
+            if j.get("code") == 0:
+                url = (j.get("data") or {}).get("download_url")
+                if url:
+                    return url
+            last_msg = j.get("message") or j.get("msg") or ("code=%s" % j.get("code"))
+        except Exception as e:
+            last_msg = str(e)
+
+        # Fallback only for logged-in users (guest /file/download rejects non-image files
+        # with 401 "require login [pc web guest only allows single image]").
+        if ck:
+            try:
+                j = self._json(self.API_ROOT + "/file/download?pr=UCBrowser&fr=pc", "POST", {
+                    "pwd_id": pwd_id, "stoken": stoken,
+                    "fids": [fid], "fids_token": [fid_token or ""], "to_pdir_fid": "0",
+                }, ck)
+                d = j.get("data") or {}
+                if isinstance(d, list) and d:
+                    url = d[0].get("download_url") or d[0].get("url")
+                    if url:
+                        return url
+                url = (d.get("download_url") or d.get("url")) if isinstance(d, dict) else ""
+                if url:
+                    return url
+                last_msg = j.get("message") or j.get("msg") or last_msg
+            except Exception as e:
+                last_msg = str(e)
+        raise PanError("UC 签直链失败：%s" % (last_msg or "未知错误"))
 
     def download_headers(self, cookie=""):
         h = {"Referer": self.ORIGIN + "/", "User-Agent": UC_UA}

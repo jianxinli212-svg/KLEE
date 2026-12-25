@@ -1,4 +1,4 @@
-# KLEE — 夸克 / UC 网盘下载加速器 v1.10.1
+# KLEE — 夸克 / UC 网盘下载加速器 v1.10.2
 
 粘贴夸克 / UC 分享链接 → 勾选文件 → 多直链并行下载。**不需要解析站、不需要登录账号、不限文件大小、单文件 exe 免安装。**
 
@@ -73,6 +73,13 @@
 | `.github/workflows/release.yml` | push 标签自动构建发布的 CI |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / icon.png） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.10.2 更新（UC 网盘下载端到端打通）
+
+- **修复 UC 解析后界面报错**：UC 目录树原先返回带根节点的字典且字段名不同，前端按数组 `.filter()` 渲染直接抛错；现与夸克完全对齐（数组、`fid_token`、`relpath`）
+- **修复 UC 直链签发失败**：UC 直链改用 `pc-api.uc.cn/.../share/sharepage/rich_text/preview`（`pr=UCBrowser&fr=pc`），不再误用返回 HTML 的 host 和仅限登录用户的 `/file/download`
+- **UC 解析提速**：目录树改为多线程并发遍历，大分享解析从约 14 秒（仅 32GB 截断）提速到约 5 秒（120 目录 / 120GB+ 覆盖）
+- **UC 游客并发自适应**：UC 游客服务端按会话总限速（实测约 2 MB/s，多连不叠加），自动限制为 8 直链 × 1 连接、分片 ≥2MB，避免高并发摊薄导致分片超时；填 UC Cookie 可提速
 
 ## v1.10.1 更新（安全加固 + 新手教程 + UC 一致化）
 
