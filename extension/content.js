@@ -47,12 +47,16 @@
         try {
           chrome.runtime.sendMessage({ type: 'klee-send', text: currentUrl }, (res) => {
             btn.disabled = false;
-            if (res && res.ok) {
+            if (res && res.ok && res.launched) {
+              msg.textContent = '正在启动 KLEE…（若浏览器询问请点允许）';
+              msg.className = 'klee-sniff-msg ok';
+              setTimeout(hideCard, 3800);
+            } else if (res && res.ok) {
               msg.textContent = '已发送到 KLEE';
               msg.className = 'klee-sniff-msg ok';
               setTimeout(hideCard, 1600);
             } else {
-              msg.textContent = 'KLEE 未启动，请先打开软件';
+              msg.textContent = (res && res.error) ? res.error : '启动失败，请手动打开 KLEE';
               msg.className = 'klee-sniff-msg err';
             }
           });

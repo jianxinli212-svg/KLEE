@@ -128,6 +128,49 @@ def disk_free_bytes(path):
         return 0
 
 
+def ensure_url_protocol(enable: bool = True) -> bool:
+    """Register klee:// protocol under HKCU so the browser extension can launch KLEE.exe
+    even when KLEE is not running (standard desktop-app URL scheme)."""
+    try:
+        import winreg
+        base = r"Software\Classes\klee"
+        if enable:
+            if getattr(sys, "frozen", False):
+                cmd = '"%s" "%%1"' % sys.executable
+                icon = sys.executable
+            else:
+                app_py = os.path.join(APP_DIR, "app.py")
+                cmd = '"%s" "%s" "%%1"' % (sys.executable, app_py)
+                icon = os.path.join(APP_DIR, "icon.ico")
+            k = winreg.CreateKey(winreg.HKEY_CURRENT_USER, base)
+            try:
+                winreg.SetValueEx(k, None, 0, winreg.REG_SZ, "URL:KLEE Share Protocol")
+                winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
+            finally:
+                k.Close()
+            ic = winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + r"\DefaultIcon")
+            try:
+                winreg.SetValueEx(ic, None, 0, winreg.REG_SZ, icon)
+            finally:
+                ic.Close()
+            ck = winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + r"\shell\open\command")
+            try:
+                winreg.SetValueEx(ck, None, 0, winreg.REG_SZ, cmd)
+            finally:
+                ck.Close()
+            return True
+        for sub in (base + r"\shell\open\command", base + r"\shell\open", base + r"\shell",
+                    base + r"\DefaultIcon", base):
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
+            except OSError:
+                pass
+        return True
+    except Exception as e:
+        log.error("app", "url protocol register failed", exc=e)
+        return False
+
+
 def apply_context_menu(enable: bool) -> bool:
     """Add/remove HKCU\\Software\\Classes\\*\\shell\\KLEE so a file or text can be sent to KLEE."""
     try:

@@ -412,10 +412,17 @@ class Handler(BaseHTTPRequestHandler):
                 if not text:
                     return self._json({"ok": False, "error": "empty"}, 400)
                 MGR.quick_add(text)
-                # no UI polling recently -> the window was closed; open a fresh one
-                if time.time() - prev_seen > 4:
-                    port = self.server.server_address[1]
-                    open_window("http://127.0.0.1:%d/?quick=1" % port)
+                # Reveal the existing window if one exists; only open a new one when closed.
+                # Never do a blind open_window here -> avoids duplicate windows on cold start.
+                port = self.server.server_address[1]
+                def _ensure_ui():
+                    try:
+                        time.sleep(0.12)
+                        if not winframe.win_show():
+                            open_window("http://127.0.0.1:%d/?quick=1" % port)
+                    except Exception:
+                        pass
+                threading.Thread(target=_ensure_ui, daemon=True).start()
                 return self._json({"ok": True})
             if path == "/api/quit":
                 log.event("app", "quit requested via API")

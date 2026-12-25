@@ -11,12 +11,14 @@ import ctypes
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -322,11 +324,33 @@ def write_port(port):
         pass
 
 
+def _extract_klee_protocol(arg):
+    """Extract the shared text from a klee://send?text=... protocol invocation."""
+    try:
+        u = urllib.parse.urlsplit(arg)
+        qs = urllib.parse.parse_qs(u.query or "", keep_blank_values=True)
+        t = (qs.get("text") or qs.get("url") or [""])[0]
+        if t.strip():
+            return t.strip()
+    except Exception:
+        pass
+    try:
+        tail = arg[len("klee://"):]
+        tail = re.sub(r"^(send|open)?/?\?text=", "", tail, flags=re.I)
+        return urllib.parse.unquote(tail).strip()
+    except Exception:
+        return ""
+
+
 def submit_cli_links(port):
-    """Forward share links passed on the command line (or via the Windows context menu)."""
+    """Forward share links passed via CLI, Windows context menu, or klee:// protocol."""
     links = []
     for a in sys.argv[1:]:
-        if any(h in a for h in ("pan.quark.cn/s/", "drive.uc.cn/s/", "fast.uc.cn/s/")) or a.lower().endswith(".txt"):
+        if a.lower().startswith("klee://"):
+            t = _extract_klee_protocol(a)
+            if t:
+                links.append(t)
+        elif any(h in a for h in ("pan.quark.cn/s/", "drive.uc.cn/s/", "fast.uc.cn/s/")) or a.lower().endswith(".txt"):
             if a.lower().endswith(".txt") and os.path.isfile(a):
                 try:
                     links.append(open(a, encoding="utf-8", errors="replace").read())
@@ -398,16 +422,17 @@ def main():
     no_open = "--no-open" in sys.argv
     exit_on_close = "--exit-on-close" in sys.argv
 
-    # an instance is already running -> just bring up its window
+    # an instance is already running -> just bring up its window (links forwarded via /api/quick)
     if is_klee_running(PREFERRED_PORT) and not no_open:
         write_port(PREFERRED_PORT)
-        submit_cli_links(PREFERRED_PORT)
+        sent = submit_cli_links(PREFERRED_PORT)
         url = "http://127.0.0.1:%d/" % PREFERRED_PORT
-        if use_browser:
-            import webbrowser
-            webbrowser.open(url)
-        else:
-            server.open_window(url)
+        if not sent:
+            if use_browser:
+                import webbrowser
+                webbrowser.open(url)
+            else:
+                server.open_window(url)
         return
 
     port = find_port()
@@ -424,9 +449,13 @@ def main():
             log.event("watchdog", "guardian spawned")
         except Exception as e:
             log.error("watchdog", "spawn failed", exc=e)
+    try:
+        engine.ensure_url_protocol(True)
+    except Exception:
+        pass
     httpd = server.make_server(port)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    submit_cli_links(port)
+    cli_sent = submit_cli_links(port)
     url = "http://127.0.0.1:%d/" % port
     boot = time.time()
     try:
@@ -434,7 +463,8 @@ def main():
     except Exception:
         pass
 
-    if no_open:
+    if no_open or cli_sent:
+        # /api/quick already raised or opened the right window for the forwarded link
         pass
     elif use_browser:
         import webbrowser
