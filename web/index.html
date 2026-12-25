@@ -115,7 +115,7 @@
           <div class="empty-tags mono">
             <span>免登录</span><span>不限大小</span><span>多直链加速</span>
           </div>
-          <div class="empty-ver mono">KLEE v1.12.0 · 蒙德炸鱼大王 制作</div>
+          <div class="empty-ver mono">KLEE v1.13.0 · 蒙德炸鱼大王 制作</div>
         </div>
         <div class="skel-wrap" id="skelWrap" hidden aria-hidden="true">
           <div class="skel-row"><i class="sk-cb"></i><i class="sk-ic"></i><i class="sk-t w70"></i><i class="sk-s"></i></div>
@@ -286,7 +286,7 @@
         <div class="ext-row">
           <span class="switch-text">
             <span class="field-label">版本更新</span>
-            <span class="field-sub" id="updText">当前 v1.12.0</span>
+            <span class="field-sub" id="updText">当前 v1.13.0</span>
           </span>
           <span class="row-right">
             <button class="btn-ghost btn-sm" id="checkUpdBtn" type="button">检查更新</button>
@@ -414,7 +414,7 @@
           <div id="selfTestResult" class="upd-notes" hidden></div>
         </div>
       </details>
-      <p class="hint ver-line">KLEE v1.12.0 · 蒙德炸鱼大王 制作</p>
+      <p class="hint ver-line">KLEE v1.13.0 · 蒙德炸鱼大王 制作</p>
     </div>
     <div class="modal-foot">
       <button class="btn-ghost btn-quit" id="quitBtn" type="button">退出 KLEE</button>
@@ -474,6 +474,26 @@
       <span class="foot-spacer"></span>
       <button class="btn-ghost" id="quitCancel" type="button">取消</button>
       <button class="btn-primary" id="quitTray" type="button">隐藏到托盘</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="updPromptMask" hidden>
+  <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="updPromptTitle">
+    <div class="modal-head">
+      <h2 id="updPromptTitle">发现新版本</h2>
+      <button class="icon-btn" id="updPromptClose" aria-label="关闭" type="button">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <p class="upd-prompt-line" id="updPromptLine">发现新版本</p>
+      <div class="upd-prompt-notes" id="updPromptNotes"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-ghost" id="updPromptLater" type="button">稍后再说</button>
+      <span class="foot-spacer"></span>
+      <button class="btn-primary" id="updPromptGo" type="button">立即更新</button>
     </div>
   </div>
 </div>

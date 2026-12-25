@@ -1,4 +1,4 @@
-# KLEE — 夸克 / UC 网盘下载加速器 v1.12.0
+# KLEE — 夸克 / UC 网盘下载加速器 v1.13.0
 
 粘贴夸克 / UC 分享链接 → 勾选文件 → 多直链并行下载。**不需要解析站、不需要登录账号、不限文件大小、单文件 exe 免安装。**
 
@@ -69,6 +69,7 @@
 - **解析页**：目录树浏览（进文件夹 / 返回上级 / 面包屑）、文件名搜索、类型筛选（视频 / 压缩包 / 安装包 / ≥100MB）、跨目录勾选、全选当前 / 清空
 - **下载页**：任务列表 + 进度条 + 速度、暂停 / 继续 / 取消 / 重试、最多 2 个任务并发、Range 断点续传（暂停后继续、出错重试续传）、完成 / 失败系统通知（点击回到下载页）
 - **已下载页**：下载历史持久化，显示文件名 / 大小 / 时间 / 保存路径（`Download/KLEE/...`），支持「打开文件」「复制路径」「重新下载」「删除记录」；顶部固定说明保存目录并可一键复制目录路径
+- **v2.8 启动自检更新**：每次启动静默查 GitHub 最新 APK，有新版弹窗「下载并安装 / 稍后再说」；手动检查更新仍保留
 - **v2.7 粘贴 + 提速提示 + 动效**：解析页输入框旁「粘贴」按钮（自动识别并解析）、键盘 Go 直接解析；下载页总览卡「觉得慢？去设置 → 并发分片拉到 32 / 64」提示可点击直达设置；Tab 切换淡入上滑动效
 - **v2.6 残留分片修复**：取消（已暂停/出错/排队态）与「移除」现在会真正删除半截文件（MediaStore pending / SAF / 旧路径 file://）；重试已取消任务前也先清理；设置新增「清理残留分片」可一键清掉历史遗留的隐藏 pending 文件
 - **v2.5 检查更新**：设置 → 关于 → 「检查更新」：查 GitHub Releases 最新 Android APK 版本，对比当前版本；有新版弹窗确认后系统 DownloadManager 下载到「下载」并通知安装（首次需允许「安装未知应用」）
@@ -97,7 +98,7 @@
   - **完成后校验**：比对落盘大小 + 向 CDN 抽检首尾 16 字节与本地一致，不一致标错不记历史；网络抖动导致的探测失败不误判
 - 环境：JDK 17 + Android SDK（platform 34、build-tools 34）+ Gradle 8.7，工具链在 `../.android-build`
 - 构建：`gradle assembleRelease`（签名配置 `klee-android/keystore.properties`，自签名 keystore `CN=KLEE`）
-- 产物：`../KLEE-Android-v2.7.apk`（约 3.17 MB，versionCode 11 / versionName 2.7，minSdk 26 / targetSdk 34）
+- 产物：`../KLEE-Android-v2.8.apk`（约 3.17 MB，versionCode 12 / versionName 2.8，minSdk 26 / targetSdk 34）
 - 权限：INTERNET、POST_NOTIFICATIONS、FOREGROUND_SERVICE、FOREGROUND_SERVICE_DATA_SYNC、WAKE_LOCK（Android 8–9 另需写外部存储）
 - 国产 ROM 建议在系统设置里给 KLEE 开「自启动 / 后台无限制 / 电池不优化」，否则可能被杀后台
 - 已知限制：未做 SAF 自定义目录、订阅追更、自动解压；接口非官方，若夸克/UC 调整可能需同步更新
@@ -136,6 +137,11 @@
 | `.github/workflows/release.yml` | push 标签自动构建发布的 CI |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.13.0 更新（双端启动自检更新弹窗）
+
+- **PC 端**：每次启动 8 秒后静默自检 GitHub 最新 Release；有新版直接弹出「发现新版本 vX（当前 vY）」弹窗（含更新说明摘要 + 「立即更新」/「稍后再说」），每次启动只弹一次；「立即更新」下载校验（sha256）后自动替换重启
+- **Android v2.8**：每次启动自动检查新版 APK（静默，不弹「已是最新」），发现新版弹「发现新版本」对话框 → 下载并安装；手动「检查更新」按钮保留
 
 ## v1.12.0 更新（顶栏粘贴按钮 + Android v2.7）
 

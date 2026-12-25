@@ -188,6 +188,9 @@ class MainActivity : AppCompatActivity() {
         if (!KleePrefs.tutorialShown(this)) {
             KleePrefs.setTutorialShown(this, true)
             ui.postDelayed({ showTutorial(0) }, 450)
+        } else if (KleePrefs.autoCheckUpdate(this)) {
+            // startup self-check: prompt only when a newer version exists
+            ui.postDelayed({ checkUpdate(true) }, 900)
         }
     }
 
@@ -387,10 +390,13 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.rowCleanOrphans).setOnClickListener { cleanupOrphanPartials() }
     }
 
-    /** Check GitHub Releases for a newer Android APK and install it via DownloadManager. */
-    private fun checkUpdate() {
-        btnCheckUpdate.text = "正在检查更新…"
-        btnCheckUpdate.isEnabled = false
+    /** Check GitHub Releases for a newer Android APK and install it via DownloadManager.
+     *  auto=true: silent when up-to-date / unreachable; only a newer version pops a dialog. */
+    private fun checkUpdate(auto: Boolean = false) {
+        if (!auto) {
+            btnCheckUpdate.text = "正在检查更新…"
+            btnCheckUpdate.isEnabled = false
+        }
         io.execute {
             try {
                 val conn = (URL("https://api.github.com/repos/jianxinli212-svg/KLEE/releases/latest")
@@ -420,30 +426,41 @@ class MainActivity : AppCompatActivity() {
                     ""
                 }
                 ui.post {
-                    btnCheckUpdate.text = "检查更新"
-                    btnCheckUpdate.isEnabled = true
+                    if (!auto) {
+                        btnCheckUpdate.text = "检查更新"
+                        btnCheckUpdate.isEnabled = true
+                    }
                     if (apkUrl.isEmpty() || apkVer.isEmpty()) {
-                        toast("没找到可用的更新包")
+                        if (!auto) toast("没找到可用的更新包")
                         return@post
                     }
                     if (verGt(apkVer, cur)) {
-                        AlertDialog.Builder(this)
-                            .setTitle("发现新版本 v$apkVer（当前 v$cur）")
-                            .setMessage("将下载 KLEE-Android-v$apkVer.apk 到「下载」文件夹，完成后点通知安装（首次需允许「安装未知应用」）。")
-                            .setPositiveButton("下载并安装") { _, _ -> downloadApk(apkUrl, apkVer) }
-                            .setNegativeButton("取消", null)
-                            .show()
-                    } else {
+                        showUpdateDialog(apkVer, cur, apkUrl)
+                    } else if (!auto) {
                         toast("已是最新版本（v$cur）")
                     }
                 }
             } catch (_: Exception) {
                 ui.post {
-                    btnCheckUpdate.text = "检查更新"
-                    btnCheckUpdate.isEnabled = true
-                    toast("检查更新失败：网络不可用或 GitHub 暂不可达")
+                    if (!auto) {
+                        btnCheckUpdate.text = "检查更新"
+                        btnCheckUpdate.isEnabled = true
+                        toast("检查更新失败：网络不可用或 GitHub 暂不可达")
+                    }
                 }
             }
+        }
+    }
+
+    private fun showUpdateDialog(apkVer: String, cur: String, apkUrl: String) {
+        try {
+            AlertDialog.Builder(this)
+                .setTitle("发现新版本 v$apkVer（当前 v$cur）")
+                .setMessage("将下载 KLEE-Android-v$apkVer.apk 到「下载」文件夹，完成后点通知安装（首次需允许「安装未知应用」）。")
+                .setPositiveButton("下载并安装") { _, _ -> downloadApk(apkUrl, apkVer) }
+                .setNegativeButton("稍后再说", null)
+                .show()
+        } catch (_: Exception) {
         }
     }
 

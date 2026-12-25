@@ -14,6 +14,7 @@ class LaunchTest {
     @Test
     fun launchMainActivity() {
         KleePrefs.setTutorialShown(RuntimeEnvironment.getApplication(), true)
+        KleePrefs.setAutoCheckUpdate(RuntimeEnvironment.getApplication(), false)
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()
         println("MainActivity launched OK: " + activity.javaClass.name)

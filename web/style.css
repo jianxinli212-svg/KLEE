@@ -798,3 +798,12 @@ select.input { cursor: pointer; }
 }
 .link-paste:hover { background: color-mix(in oklch, var(--accent) 20%, transparent); }
 .link-paste:active { transform: translateY(-50%) scale(.96); }
+
+/* v1.13: startup update prompt dialog */
+.upd-prompt-line { font-size: 13px; color: var(--text); line-height: 1.5; }
+.upd-prompt-notes {
+  font-size: 12px; color: var(--text-2); line-height: 1.65;
+  white-space: pre-wrap; max-height: 190px; overflow-y: auto;
+  background: var(--bg-inset); border: 1px solid var(--line);
+  border-radius: 10px; padding: 10px 12px;
+}

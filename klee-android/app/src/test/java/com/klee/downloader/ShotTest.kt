@@ -41,6 +41,7 @@ class ShotTest {
     @Test
     fun shootTabs() {
         KleePrefs.setTutorialShown(RuntimeEnvironment.getApplication(), true)
+        KleePrefs.setAutoCheckUpdate(RuntimeEnvironment.getApplication(), false)
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
         val a = c.get()
         shot(a, R.id.tabParse, "tab_parse.png")

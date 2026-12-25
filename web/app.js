@@ -28,6 +28,8 @@ const els = {
   winMinBtn: $('winMinBtn'), winMaxBtn: $('winMaxBtn'), winTrayBtn: $('winTrayBtn'),
   winCloseBtn: $('winCloseBtn'), topbar: document.querySelector('.topbar'),
   quitMask: $('quitMask'), quitClose: $('quitClose'), quitExit: $('quitExit'),
+  updPromptMask: $('updPromptMask'), updPromptClose: $('updPromptClose'), updPromptLine: $('updPromptLine'),
+  updPromptNotes: $('updPromptNotes'), updPromptGo: $('updPromptGo'), updPromptLater: $('updPromptLater'),
   quitCancel: $('quitCancel'), quitTray: $('quitTray'),
   shareTabs: $('shareTabs'), sparkWrap: $('sparkWrap'), sparkLine: $('sparkLine'), sparkFill: $('sparkFill'),
   histBtn: $('histBtn'), histMask: $('histMask'), histClose: $('histClose'), histDone: $('histDone'),
@@ -935,6 +937,7 @@ els.settingsMask.addEventListener('click', (e) => { if (e.target === els.setting
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !els.tutMask.hidden) { closeTutorial(); return; }
   if (e.key === 'Escape' && !els.quitMask.hidden) { closeQuitDialog(); return; }
+  if (e.key === 'Escape' && !els.updPromptMask.hidden) { closeUpdatePrompt(); return; }
   if (e.key === 'Escape' && !els.histMask.hidden) { closeHistory(); return; }
   if (e.key === 'Escape' && !els.extMask.hidden) { closeExt(); return; }
   if (e.key === 'Escape' && !els.settingsMask.hidden) { closeSettings(); return; }
@@ -1035,6 +1038,7 @@ els.testNotifyBtn.addEventListener('click', async () => {
 
 /* ---------- GitHub Release self-update ---------- */
 let updPollTimer = 0;
+let updPromptedFor = '';
 function renderUpdateStatus(s) {
   const busy = !!(s.checking || s.downloading || s.restarting);
   els.updBadge.hidden = !(s.available && !s.restarting);
@@ -1053,7 +1057,43 @@ function renderUpdateStatus(s) {
   else els.updText.textContent = '当前 ' + cur + ' · 已是最新';
   clearTimeout(updPollTimer);
   if (s.downloading || s.restarting) updPollTimer = setTimeout(refreshUpdateStatus, 400);
+  // startup auto-check: prompt once per launch when a new version shows up
+  if (s.available && !s.restarting && !s.downloading && s.latest && s.latest !== updPromptedFor && els.settingsMask.hidden && els.updPromptMask.hidden) {
+    updPromptedFor = s.latest;
+    openUpdatePrompt(s);
+  }
 }
+function openUpdatePrompt(s) {
+  els.updPromptLine.textContent = '发现新版本 ' + (s.latest || s.tag || '') + '（当前 v' + (s.current || '') + '）';
+  els.updPromptNotes.textContent = (s.notes || '').trim() || '点「立即更新」下载安装包，校验通过后自动替换并重启，当前下载任务不会丢。';
+  els.updPromptGo.disabled = !s.can_install;
+  els.updPromptGo.textContent = s.can_install ? '立即更新' : '仅 exe 支持自更新';
+  openModalSmooth(els.updPromptMask);
+}
+function closeUpdatePrompt() { closeModalSmooth(els.updPromptMask); }
+els.updPromptLater.addEventListener('click', closeUpdatePrompt);
+els.updPromptClose.addEventListener('click', closeUpdatePrompt);
+els.updPromptMask.addEventListener('click', (e) => { if (e.target === els.updPromptMask) closeUpdatePrompt(); });
+els.updPromptGo.addEventListener('click', async () => {
+  els.updPromptGo.disabled = true;
+  toast('正在下载新版本，完成后会自动重启…', 'ok');
+  try {
+    const r = await fetch('/api/update/install', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    });
+    const j = await r.json();
+    if (!j.ok) {
+      els.updPromptGo.disabled = false;
+      toast(j.error || '更新失败', 'err');
+      refreshUpdateStatus();
+      return;
+    }
+    closeUpdatePrompt();
+  } catch (_) {
+    els.updPromptGo.disabled = false;
+    toast('更新启动失败', 'err');
+  }
+});
 async function refreshUpdateStatus() {
   try {
     const r = await fetch('/api/update/status');

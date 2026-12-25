@@ -72,6 +72,13 @@ object KleePrefs {
         p(ctx).edit().putString("remote_url", v).apply()
     }
 
+    /** Check GitHub for a newer APK automatically on every app start. */
+    fun autoCheckUpdate(ctx: Context): Boolean = p(ctx).getBoolean("auto_check_update", true)
+
+    fun setAutoCheckUpdate(ctx: Context, v: Boolean) {
+        p(ctx).edit().putBoolean("auto_check_update", v).apply()
+    }
+
     /** Whether the first-launch tutorial has been shown once. */
     fun tutorialShown(ctx: Context): Boolean = p(ctx).getBoolean("tutorial_shown", false)
 
