@@ -491,14 +491,36 @@ class DownloadService : Service() {
         }
     }
 
+    /** Delete the partial output of a task that is no longer actively downloading. */
+    private fun deletePartial(t: DownloadStore.Task) {
+        try {
+            if (t.uri.isNotEmpty()) {
+                if (t.uri.startsWith("content://")) {
+                    try {
+                        contentResolver.delete(Uri.parse(t.uri), null, null)
+                    } catch (_: Exception) {
+                    }
+                } else if (t.uri.startsWith("file://")) {
+                    try {
+                        File(Uri.parse(t.uri).path ?: "").delete()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        t.uri = ""
+        t.savedPath = ""
+        t.done = 0
+        t.segState = ""
+    }
+
     private fun retryTask(t: DownloadStore.Task) {
         t.error = ""
         t.cancelRequested = false
         t.pauseRequested = false
         if (t.status == "canceled") {
-            t.done = 0
-            t.uri = ""
-            t.savedPath = ""
+            deletePartial(t)
         }
         t.status = "queued"
         DownloadStore.running = true
@@ -511,13 +533,21 @@ class DownloadService : Service() {
         if (taskId.isEmpty()) {
             for (t in snap) {
                 t.cancelRequested = true
-                if (t.status == "queued" || t.status == "paused" || t.status == "signing") t.status = "canceled"
+                if (t.status == "queued" || t.status == "paused" || t.status == "error") {
+                    deletePartial(t)
+                    t.status = "canceled"
+                }
             }
             return
         }
         val t = snap.firstOrNull { it.id == taskId } ?: return
         t.cancelRequested = true
-        if (t.status == "queued" || t.status == "paused") t.status = "canceled"
+        // queued / paused / error have no active worker: delete the partial file right here.
+        // downloading / signing are handled by the worker (CancelSignal -> sink.abort()).
+        if (t.status == "queued" || t.status == "paused" || t.status == "error") {
+            deletePartial(t)
+            t.status = "canceled"
+        }
     }
 
     private fun pauseAll() {

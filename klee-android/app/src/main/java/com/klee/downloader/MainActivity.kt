@@ -6,9 +6,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.app.DownloadManager
+import android.content.ContentUris
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -356,6 +358,7 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.rowTutorial).setOnClickListener { showTutorial(0) }
         btnCheckUpdate.setOnClickListener { checkUpdate() }
+        findViewById<View>(R.id.rowCleanOrphans).setOnClickListener { cleanupOrphanPartials() }
     }
 
     /** Check GitHub Releases for a newer Android APK and install it via DownloadManager. */
@@ -1021,7 +1024,69 @@ class MainActivity : AppCompatActivity() {
             "copypath" -> copyText(if (t.savedPath.isNotEmpty()) t.savedPath else "Download/KLEE/${t.name}")
             "remove" -> {
                 synchronized(DownloadStore.tasks) { DownloadStore.tasks.remove(t) }
+                if (t.status != "done") {
+                    // 移除未完成任务时，把它留下的半截文件一并删掉（含自定义目录/MediaStore）
+                    t.cancelRequested = true
+                    deletePartial(t)
+                }
                 DownloadStore.persist(this)
+                refreshTasks()
+            }
+        }
+    }
+
+    /** Delete remaining partial data of a task (content:// MediaStore/SAF or legacy file://). */
+    private fun deletePartial(t: DownloadStore.Task) {
+        try {
+            val u = t.uri
+            if (u.isNotEmpty()) {
+                if (u.startsWith("content://")) {
+                    try {
+                        contentResolver.delete(Uri.parse(u), null, null)
+                    } catch (_: Exception) {
+                    }
+                } else if (u.startsWith("file://")) {
+                    try {
+                        File(Uri.parse(u).path ?: "").delete()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        t.uri = ""
+        t.savedPath = ""
+        t.done = 0
+        t.segState = ""
+    }
+
+    /** Delete MediaStore Downloads entries left in IS_PENDING state (hidden partial files) not owned by any live task. */
+    private fun cleanupOrphanPartials() {
+        io.execute {
+            var n = 0
+            try {
+                val col = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                val keep = DownloadStore.snapshot().mapNotNull { if (it.uri.startsWith("content://")) it.uri else null }.toSet()
+                contentResolver.query(
+                    col,
+                    arrayOf(MediaStore.Downloads._ID),
+                    MediaStore.Downloads.IS_PENDING + "=1",
+                    null, null
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        val uri = ContentUris.withAppendedId(col, id)
+                        if (keep.contains(uri.toString())) continue
+                        try {
+                            if (contentResolver.delete(uri, null, null) > 0) n++
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+            ui.post {
+                toast(if (n > 0) "已清理 $n 个残留分片文件，空间已释放" else "没有发现残留分片")
                 refreshTasks()
             }
         }
