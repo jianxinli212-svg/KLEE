@@ -25,6 +25,7 @@ class ShotTest {
     private fun shot(a: MainActivity, tabId: Int, name: String) {
         a.findViewById<View>(tabId).performClick()
         shadowOf(Looper.getMainLooper()).idle()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400))
         val root = a.window.decorView
         root.measure(
             View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),

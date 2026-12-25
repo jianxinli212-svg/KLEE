@@ -69,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etLink: EditText
     private lateinit var btnParse: TextView
     private lateinit var btnDownload: TextView
+    private lateinit var btnPaste: TextView
     private lateinit var tvStatus: TextView
     private lateinit var parseGuide: View
     private lateinit var parseTools: View
@@ -100,6 +101,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvDlSpeed: TextView
     private lateinit var tvDlSub: TextView
     private lateinit var tvDlConn: TextView
+    private lateinit var tvSpeedHint: TextView
     private lateinit var pbTotal: ProgressBar
     private var scanning = false
     private var syncingSettings = false
@@ -210,6 +212,7 @@ class MainActivity : AppCompatActivity() {
         etLink = findViewById(R.id.etLink)
         btnParse = findViewById(R.id.btnParse)
         btnDownload = findViewById(R.id.btnDownload)
+        btnPaste = findViewById(R.id.btnPaste)
         tvStatus = findViewById(R.id.tvStatus)
         parseGuide = findViewById(R.id.parseGuide)
         parseTools = findViewById(R.id.parseTools)
@@ -232,6 +235,7 @@ class MainActivity : AppCompatActivity() {
         tvDlSpeed = findViewById(R.id.tvDlSpeed)
         tvDlSub = findViewById(R.id.tvDlSub)
         tvDlConn = findViewById(R.id.tvDlConn)
+        tvSpeedHint = findViewById(R.id.tvSpeedHint)
         pbTotal = findViewById(R.id.pbTotal)
 
         btnCopyDir = findViewById(R.id.btnCopyDir)
@@ -258,6 +262,27 @@ class MainActivity : AppCompatActivity() {
 
         btnParse.setOnClickListener { doParse() }
         btnDownload.setOnClickListener { startDownload() }
+        btnPaste.setOnClickListener {
+            val txt = try {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim() ?: ""
+            } catch (_: Exception) {
+                ""
+            }
+            if (txt.isEmpty()) {
+                toast("剪贴板是空的")
+            } else {
+                etLink.setText(txt)
+                etLink.setSelection(etLink.text.length)
+                if (LinkParser.detect(txt) != null) doParse() else toast("已粘贴到输入框")
+            }
+        }
+        etLink.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_GO) {
+                doParse()
+                true
+            } else false
+        }
         etSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -286,6 +311,7 @@ class MainActivity : AppCompatActivity() {
         rvTasks.itemAnimator = null
         btnPauseAll.setOnClickListener { sendService(DownloadService.ACTION_PAUSE_ALL); toast("已暂停全部") }
         btnResumeAll.setOnClickListener { sendService(DownloadService.ACTION_RESUME_ALL); toast("已继续全部") }
+        tvSpeedHint.setOnClickListener { switchTab(3) }
     }
 
     private fun setupSettingsPage() {
@@ -698,6 +724,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun switchTab(index: Int) {
+        val changed = currentTab != index
         currentTab = index
         pageParse.visibility = if (index == 0) View.VISIBLE else View.GONE
         pageDownload.visibility = if (index == 1) View.VISIBLE else View.GONE
@@ -712,6 +739,23 @@ class MainActivity : AppCompatActivity() {
         if (index == 1) refreshTasks()
         if (index == 2) loadHistory()
         if (index == 3) syncSettingsUi()
+        if (changed) {
+            val target = when (index) {
+                0 -> pageParse
+                1 -> pageDownload
+                2 -> pageHistory
+                else -> pageSettings
+            }
+            // subtle slide + fade on tab switch (starts at non-zero alpha so any
+            // test/render environment that skips animators still shows the page)
+            target.animate().cancel()
+            target.alpha = 0.35f
+            target.translationY = 14f * resources.displayMetrics.density
+            target.animate().alpha(1f).translationY(0f)
+                .setDuration(170)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        }
     }
 
     private fun askPermissions() {

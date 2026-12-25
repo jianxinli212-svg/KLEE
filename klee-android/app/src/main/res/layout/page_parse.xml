@@ -8,18 +8,38 @@
     android:paddingEnd="16dp"
     android:paddingBottom="6dp">
 
-    <EditText
-        android:id="@+id/etLink"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="46dp"
-        android:background="@drawable/bg_input"
-        android:hint="粘贴夸克 / UC 分享链接，如 pan.quark.cn/s/…"
-        android:imeOptions="actionGo"
-        android:inputType="textUri"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
-        android:singleLine="true"
-        android:textSize="13sp" />
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <EditText
+            android:id="@+id/etLink"
+            android:layout_width="0dp"
+            android:layout_height="46dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_input"
+            android:hint="粘贴夸克 / UC 分享链接，如 pan.quark.cn/s/…"
+            android:imeOptions="actionGo"
+            android:inputType="textUri"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:singleLine="true"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/btnPaste"
+            style="@style/BtnText"
+            android:layout_width="wrap_content"
+            android:layout_height="46dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_btn_soft"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:text="粘贴"
+            android:textColor="@color/klee_primary" />
+    </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -89,7 +109,7 @@
             android:background="@drawable/bg_btn_soft"
             android:lineSpacingExtra="4dp"
             android:padding="10dp"
-            android:text="⚡ 大文件自动多线程分段并发（设置可调 4 / 8 / 16 线程）\n📂 下载到 Download/KLEE，完成后可直接打开或跳转目录\n⏸ 断网 / 退出后自动续传，不用从零开始"
+            android:text="⚡ 大文件自动多线程分段并发（设置可调 4 ~ 64 线程，默认 16）\n📂 下载到 Download/KLEE，完成后可直接打开或跳转目录\n⏸ 断网 / 退出后自动续传，不用从零开始"
             android:textColor="@color/klee_primary"
             android:textSize="11.5sp" />
     </LinearLayout>

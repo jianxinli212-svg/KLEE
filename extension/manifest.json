@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "KLEE 网盘链接嗅探",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "description": "检测网页上的夸克 / UC 网盘分享链接，一键发送到 KLEE 下载（KLEE 未启动时自动拉起软件）",
   "host_permissions": [
     "http://127.0.0.1/*"

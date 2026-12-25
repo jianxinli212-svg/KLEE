@@ -3,6 +3,7 @@ const $ = (id) => document.getElementById(id);
 
 const els = {
   linkInput: $('linkInput'), parseForm: $('parseForm'), parseBtn: $('parseBtn'),
+  linkPasteBtn: $('linkPasteBtn'),
   settingsBtn: $('settingsBtn'), srcMeta: $('srcMeta'), shareInfo: $('shareInfo'),
   shareTitle: $('shareTitle'), shareSub: $('shareSub'),
   selNoneBtn: $('selNoneBtn'), selInfo: $('selInfo'),
@@ -1295,6 +1296,31 @@ els.extReopen.addEventListener('click', async () => {
 });
 
 document.addEventListener('dragover', (e) => e.preventDefault());
+/* 顶栏「粘贴」：读剪贴板 → 填入输入框；识别到分享链接直接解析 */
+els.linkPasteBtn.addEventListener('click', async () => {
+  let t = '';
+  try {
+    t = await navigator.clipboard.readText();
+  } catch (_) {
+    toast('读取剪贴板失败：点一下输入框按 Ctrl+V', 'err');
+    els.linkInput.focus();
+    return;
+  }
+  t = (t || '').trim();
+  if (!t) {
+    toast('剪贴板是空的', 'err');
+    els.linkInput.focus();
+    return;
+  }
+  els.linkInput.value = t;
+  els.linkInput.focus();
+  if (/(?:pan\.quark\.cn|drive\.uc\.cn|fast\.uc\.cn)\/s\/[0-9a-zA-Z]+/.test(t)) {
+    doParse();
+  } else {
+    toast('已粘贴到输入框');
+  }
+});
+
 document.addEventListener('drop', (e) => {
   e.preventDefault();
   const text = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '').trim();
