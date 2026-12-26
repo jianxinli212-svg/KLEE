@@ -1,4 +1,4 @@
-# KLEE — 夸克 / UC 网盘下载加速器 v1.13.1
+# KLEE — 夸克 / UC 网盘下载加速器 v1.13.2
 
 粘贴夸克 / UC 分享链接 → 勾选文件 → 多直链并行下载。**不需要解析站、不需要登录账号、不限文件大小、单文件 exe 免安装。**
 
@@ -137,6 +137,10 @@
 | `.github/workflows/release.yml` | push 标签自动构建发布的 CI |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.13.2 更新（更新弹窗文案微调）
+
+- 更新弹窗标题直接显示新版本号（「发现新版本 v1.13.2」），正文改为「当前 vX → 最新 vY，更新不改下载目录、不丢任务」，去掉重复字样
 
 ## v1.13.1 更新（修复任务卡重复「边下边播」）
 

@@ -28,7 +28,7 @@ const els = {
   winMinBtn: $('winMinBtn'), winMaxBtn: $('winMaxBtn'), winTrayBtn: $('winTrayBtn'),
   winCloseBtn: $('winCloseBtn'), topbar: document.querySelector('.topbar'),
   quitMask: $('quitMask'), quitClose: $('quitClose'), quitExit: $('quitExit'),
-  updPromptMask: $('updPromptMask'), updPromptClose: $('updPromptClose'), updPromptLine: $('updPromptLine'),
+  updPromptMask: $('updPromptMask'), updPromptClose: $('updPromptClose'), updPromptTitle: $('updPromptTitle'), updPromptLine: $('updPromptLine'),
   updPromptNotes: $('updPromptNotes'), updPromptGo: $('updPromptGo'), updPromptLater: $('updPromptLater'),
   quitCancel: $('quitCancel'), quitTray: $('quitTray'),
   shareTabs: $('shareTabs'), sparkWrap: $('sparkWrap'), sparkLine: $('sparkLine'), sparkFill: $('sparkFill'),
@@ -1066,7 +1066,8 @@ function renderUpdateStatus(s) {
   }
 }
 function openUpdatePrompt(s) {
-  els.updPromptLine.textContent = '发现新版本 ' + (s.latest || s.tag || '') + '（当前 v' + (s.current || '') + '）';
+  els.updPromptTitle.textContent = '发现新版本 ' + (s.latest || s.tag || '');
+  els.updPromptLine.textContent = '当前 v' + (s.current || '') + ' → 最新 ' + (s.latest || s.tag || '') + '，更新不改下载目录、不丢任务';
   els.updPromptNotes.textContent = (s.notes || '').trim() || '点「立即更新」下载安装包，校验通过后自动替换并重启，当前下载任务不会丢。';
   els.updPromptGo.disabled = !s.can_install;
   els.updPromptGo.textContent = s.can_install ? '立即更新' : '仅 exe 支持自更新';
