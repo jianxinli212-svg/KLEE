@@ -115,7 +115,7 @@
           <div class="empty-tags mono">
             <span>免登录</span><span>不限大小</span><span>多直链加速</span>
           </div>
-          <div class="empty-ver mono">KLEE v1.13.2 · 蒙德炸鱼大王 制作</div>
+          <div class="empty-ver mono">KLEE v1.13.3 · 蒙德炸鱼大王 制作</div>
         </div>
         <div class="skel-wrap" id="skelWrap" hidden aria-hidden="true">
           <div class="skel-row"><i class="sk-cb"></i><i class="sk-ic"></i><i class="sk-t w70"></i><i class="sk-s"></i></div>
@@ -170,6 +170,7 @@
     <div class="stat mono" id="statDone">已下 0 B</div>
     <div class="stat-spacer"></div>
     <div class="stat mono stat-dest" id="statDest"></div>
+    <span class="stat mono stat-ver" id="statVer">v1.13.3</span>
     <span class="brand-credit">蒙德炸鱼大王 制作</span>
   </footer>
 </div>
@@ -286,7 +287,7 @@
         <div class="ext-row">
           <span class="switch-text">
             <span class="field-label">版本更新</span>
-            <span class="field-sub" id="updText">当前 v1.13.2</span>
+            <span class="field-sub" id="updText">当前 v1.13.3</span>
           </span>
           <span class="row-right">
             <button class="btn-ghost btn-sm" id="checkUpdBtn" type="button">检查更新</button>
@@ -395,6 +396,18 @@
           <label class="switch-row"><span class="switch-text"><span class="field-label">分片写后 fsync</span><span class="field-sub">掉电保护，速度略降，默认关</span></span><input type="checkbox" id="setFsync" class="switch"></label>
           <label class="switch-row"><span class="switch-text"><span class="field-label">自动解压 .rar / .7z</span><span class="field-sub">需本机已装 7-Zip / WinRAR，未安装则自动跳过</span></span><input type="checkbox" id="setUnzipArc" class="switch"></label>
           <label class="switch-row"><span class="switch-text"><span class="field-label">识别视频分辨率与时长</span><span class="field-sub">本机有 ffprobe 时写入历史记录</span></span><input type="checkbox" id="setMediaInfo" class="switch"></label>
+      <label class="field">
+        <span class="field-label">边下边播 · 默认播放器</span>
+        <select id="setPlayPlayer" class="input">
+          <option value="auto">自动（按 PotPlayer → VLC → mpv → MPC-HC 探测）</option>
+          <option value="potplayer">PotPlayer</option>
+          <option value="vlc">VLC media player</option>
+          <option value="mpv">mpv</option>
+          <option value="mpc">MPC-HC</option>
+          <option value="default">系统默认（仅已下完的文件）</option>
+        </select>
+        <span class="field-sub">自动按已安装顺序选用；若都未安装，仍会给出播放地址可手动粘贴到任意播放器</span>
+      </label>
           <div class="field">
             <span class="field-label">完成后自定义命令（可选）</span>
             <input id="setPostCmd" class="input mono" type="text" spellcheck="false" placeholder='例如 "C:\tools\notify.bat" {path} {name}'>
@@ -414,7 +427,7 @@
           <div id="selfTestResult" class="upd-notes" hidden></div>
         </div>
       </details>
-      <p class="hint ver-line">KLEE v1.13.2 · 蒙德炸鱼大王 制作</p>
+      <p class="hint ver-line">KLEE v1.13.3 · 蒙德炸鱼大王 制作</p>
     </div>
     <div class="modal-foot">
       <button class="btn-ghost btn-quit" id="quitBtn" type="button">退出 KLEE</button>
@@ -613,10 +626,11 @@
       <button class="tut-tab" type="button" data-step="3" role="tab"><span class="tut-num">4</span>下载加速</button>
       <button class="tut-tab" type="button" data-step="4" role="tab"><span class="tut-num">5</span>省心自动化</button>
       <button class="tut-tab" type="button" data-step="5" role="tab"><span class="tut-num">6</span>托盘与手机</button>
+      <button class="tut-tab tut-tab-video" type="button" data-step="6" role="tab"><span class="tut-num">▶</span>视频演示</button>
     </div>
     <div class="tut-body" id="tutSlides">
       <section class="tut-slide" data-step="0">
-        <p class="tut-hero">三步下好一个分享：<b>粘贴链接解析</b> → <b>左侧勾选文件</b> → <b>点「下载选中」</b>。不需要登录网盘账号，也不用去第三方解析站填密码。</p>
+        <p class="tut-hero">三步下好一个分享：<b>粘贴链接解析</b> → <b>左侧勾选文件</b> → <b>点「下载选中」</b>。不需要登录网盘账号，也不用去第三方解析站填密码。想直接看操作演示？点上方 <b>▶ 视频演示</b> 页签，2 分 45 秒带可莉语音走完全流程。</p>
         <div class="tut-cards">
           <div class="tut-card"><div class="tut-card-t">支持哪些链接</div><div class="tut-card-d">夸克 <span class="mono">pan.quark.cn/s/…</span>、UC <span class="mono">drive.uc.cn/s/…</span>、<span class="mono">fast.uc.cn/s/…</span>。带提取码的整段分享文本直接粘贴即可识别。</div></div>
           <div class="tut-card"><div class="tut-card-t">批量一次粘贴</div><div class="tut-card-d">一次粘贴多条链接会自动拆分成多个解析页签，左侧顶部切换查看，不会互相覆盖。</div></div>
@@ -670,9 +684,27 @@
           <div class="tut-card"><div class="tut-card-t">这份教程随时能再看</div><div class="tut-card-d">点顶栏齿轮左边的「?」按钮，或设置底部的「新手教程」即可重新打开。按 Esc 或点空白处随时关闭。</div></div>
         </div>
       </section>
+      <section class="tut-slide tut-video-slide" data-step="6" hidden>
+        <p class="tut-hero">不想看文字？这段 <b>2 分 45 秒</b> 的演示视频把完整流程走了一遍：<b>贴链接 → 解析 → 勾选 → 真实下载与完成弹窗 → 浏览器扩展 → 手机遥控</b>，带可莉语音讲解，可拖动进度条或点下方章节直达。</p>
+        <div class="tut-video-wrap">
+          <video id="tutVideo" class="tut-video" src="/tutorial.mp4" controls preload="metadata" playsinline></video>
+        </div>
+        <div class="tut-chapters" id="tutChapters">
+          <button type="button" class="tut-chap" data-t="0">▶ 快速上手</button>
+          <button type="button" class="tut-chap" data-t="32">贴链接解析</button>
+          <button type="button" class="tut-chap" data-t="41">类型筛选</button>
+          <button type="button" class="tut-chap" data-t="68">开始下载</button>
+          <button type="button" class="tut-chap" data-t="72">分片加速</button>
+          <button type="button" class="tut-chap" data-t="90">完成弹窗</button>
+          <button type="button" class="tut-chap" data-t="108">扩展安装</button>
+          <button type="button" class="tut-chap" data-t="118">扩展嗅探</button>
+          <button type="button" class="tut-chap" data-t="128">手机遥控</button>
+        </div>
+        <p class="tut-note">💡 视频内置在软件里，离线也能看；关闭教程会自动暂停播放。</p>
+      </section>
     </div>
     <div class="modal-foot tut-foot">
-      <span class="field-sub" id="tutHint">按 Esc 关闭 · 顶栏「?」随时重看</span>
+      <span class="field-sub" id="tutHint">按 Esc 关闭 · ▶ 视频演示可拖动进度条 · 顶栏「?」随时重看</span>
       <span class="foot-spacer"></span>
       <div class="tut-dots" id="tutDots" aria-hidden="true"></div>
       <button class="btn-ghost" id="tutPrev" type="button">上一步</button>

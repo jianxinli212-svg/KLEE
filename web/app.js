@@ -60,6 +60,7 @@ const els = {
   pairCodeVal: $('pairCodeVal'), pairCodeTtl: $('pairCodeTtl'),
   setFsync: $('setFsync'),
   setUnzipArc: $('setUnzipArc'), setMediaInfo: $('setMediaInfo'), setPostCmd: $('setPostCmd'),
+  setPlayPlayer: $('setPlayPlayer'),
   setWatchdog: $('setWatchdog'), openLogsBtn: $('openLogsBtn'),
   exportQueueBtn: $('exportQueueBtn'), importQueueBtn: $('importQueueBtn'),
   importQueueFile: $('importQueueFile'),
@@ -69,6 +70,7 @@ const els = {
   helpBtn: $('helpBtn'), helpFromSettingsBtn: $('helpFromSettingsBtn'),
   tutMask: $('tutMask'), tutClose: $('tutClose'), tutTabs: $('tutTabs'),
   tutSlides: $('tutSlides'), tutDots: $('tutDots'), tutPrev: $('tutPrev'), tutNext: $('tutNext'),
+  tutVideo: $('tutVideo'), tutChapters: $('tutChapters'),
   skelWrap: $('skelWrap'), toast: $('toast'),
 };
 
@@ -843,7 +845,8 @@ els.taskList.addEventListener('click', async (e) => {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ task_id: id }),
       })).json();
-      if (j.ok) toast(j.launched ? '已用 VLC 打开边下边播' : '未找到 VLC，播放地址：' + j.url, 'ok');
+      if (j.ok) toast(j.launched ? ('已用 ' + (j.player || '播放器') + ' 打开边下边播')
+        : ('未找到可用播放器，播放地址：' + j.url + '（可粘贴到 PotPlayer / VLC / mpv）'), 'ok');
       else toast(j.error || '暂不可播放', 'err');
     } catch (_) { toast('播放启动失败', 'err'); }
     return;
@@ -922,6 +925,7 @@ async function openSettings() {
     els.setUnzipArc.checked = !!s.unzip_archive;
     els.setMediaInfo.checked = s.media_info !== false;
     els.setPostCmd.value = s.post_cmd || '';
+    els.setPlayPlayer.value = s.play_player || 'auto';
     els.setWatchdog.checked = s.watchdog !== false;
     refreshRemoteUrl();
     startPairCodeTimer();
@@ -994,6 +998,7 @@ els.settingsSave.addEventListener('click', async () => {
     unzip_archive: els.setUnzipArc.checked,
     media_info: els.setMediaInfo.checked,
     post_cmd: els.setPostCmd.value.trim(),
+    play_player: els.setPlayPlayer.value,
     watchdog: els.setWatchdog.checked,
   };
   try {
@@ -1051,7 +1056,13 @@ function renderUpdateStatus(s) {
   els.updBarFill.style.width = Math.round((s.progress || 0) * 100) + '%';
   els.updNotes.hidden = !(s.available && s.notes);
   if (s.available && s.notes) els.updNotes.textContent = s.notes;
-  const cur = 'v' + (s.current || '1.7.0');
+  const cur = 'v' + (s.current || '1.13.3');
+  // keep every on-screen version label in sync with the running exe
+  const verEl = $('statVer');
+  if (verEl) verEl.textContent = cur;
+  document.querySelectorAll('.empty-ver, .ver-line').forEach(el => {
+    el.textContent = el.textContent.replace(/KLEE v[\d.]+/, 'KLEE ' + cur);
+  });
   if (s.restarting) els.updText.textContent = '新版已就绪，正在自动重启…';
   else if (s.downloading) els.updText.textContent = '正在下载 ' + (s.latest || '新版本') + ' · ' + Math.round((s.progress || 0) * 100) + '%';
   else if (s.available) els.updText.textContent = '发现新版本 ' + (s.latest || s.tag) + '（当前 ' + cur + '）';
@@ -1751,6 +1762,7 @@ function setTutStep(i) {
   const max = tabs.length - 1;
   const prevStep = tutStep;
   tutStep = Math.max(0, Math.min(max, i));
+  if (els.tutVideo && tutStep !== 6 && !els.tutVideo.paused) els.tutVideo.pause();
   tabs.forEach((b, idx) => b.classList.toggle('active', idx === tutStep));
   els.tutSlides.querySelectorAll('.tut-slide').forEach((s, idx) => {
     s.hidden = idx !== tutStep;
@@ -1771,8 +1783,17 @@ function openTutorial(step) {
 }
 
 function closeTutorial() {
+  if (els.tutVideo && !els.tutVideo.paused) els.tutVideo.pause();
   closeModalSmooth(els.tutMask);
   try { localStorage.setItem(TUT_KEY, '1'); } catch (_) {}
+}
+if (els.tutChapters) {
+  els.tutChapters.addEventListener('click', (e) => {
+    const b = e.target.closest('.tut-chap');
+    if (!b || !els.tutVideo) return;
+    els.tutVideo.currentTime = parseFloat(b.dataset.t) || 0;
+    els.tutVideo.play().catch(() => {});
+  });
 }
 
 els.helpBtn.addEventListener('click', () => { closeSettings(); openTutorial(0); });

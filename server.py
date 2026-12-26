@@ -27,6 +27,50 @@ EDGE_CANDIDATES = [
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
 ]
 
+# 边下边播播放器探测：按优先级查找本机已安装的播放器。
+# 每项 (key, 显示名, 候选路径 / PATH 可执行名)。
+PLAYER_CANDIDATES = [
+    ("potplayer", "PotPlayer", [
+        r"D:\PotPlayer\PotPlayerMini64.exe",
+        r"C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe",
+        r"C:\Program Files (x86)\DAUM\PotPlayer\PotPlayerMini.exe",
+    ], "PotPlayerMini64.exe"),
+    ("vlc", "VLC", [
+        r"C:\Program Files\VideoLAN\VLC\vlc.exe",
+        r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe",
+    ], "vlc.exe"),
+    ("mpv", "mpv", [
+        r"C:\Program Files\mpv\mpv.exe",
+        r"C:\Program Files (x86)\mpv\mpv.exe",
+    ], "mpv.exe"),
+    ("mpc", "MPC-HC", [
+        r"C:\Program Files\MPC-HC\mpc-hc64.exe",
+        r"C:\Program Files (x86)\MPC-HC\mpc-hc.exe",
+        r"C:\Program Files\MPC-HC\MPC-HC64.exe",
+    ], "mpc-hc64.exe"),
+]
+
+
+def _find_player(pref="auto"):
+    """Return (exe_path, display_name) for the preferred / first available player."""
+    found = {}
+    for key, label, paths, binname in PLAYER_CANDIDATES:
+        hit = ""
+        for p in paths:
+            if os.path.isfile(p):
+                hit = p
+                break
+        if not hit:
+            hit = shutil.which(binname) or ""
+        if hit:
+            found[key] = (hit, label)
+    if pref and pref != "auto" and pref in found:
+        return found[pref]
+    for key, label, _paths, _bin in PLAYER_CANDIDATES:
+        if key in found:
+            return found[key]
+    return None
+
 
 def open_window(url: str, size=None):
     """Launch a frameless Edge app window pointing at the local UI."""
@@ -298,11 +342,52 @@ class Handler(BaseHTTPRequestHandler):
         ctype = mimetypes.guess_type(fp)[0] or "application/octet-stream"
         if fp.lower().endswith(".webp"):
             ctype = "image/webp"   # old mimetypes tables in frozen builds miss it
+        if fp.lower().endswith(".mp4"):
+            ctype = "video/mp4"
         if ctype.startswith("text/") or ctype in ("application/javascript",):
             ctype += "; charset=utf-8"
         try:
+            size = os.path.getsize(fp)
+            rng = self.headers.get("Range") or ""
+            m = re.match(r"bytes=(\d*)-(\d*)\s*$", rng.strip())
+            if m:
+                s = int(m.group(1)) if m.group(1) else 0
+                e = int(m.group(2)) if m.group(2) else size - 1
+                if s >= size or e < s:
+                    self.send_response(416)
+                    self.send_header("Content-Range", "bytes */%d" % size)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                e = min(e, size - 1)
+                with open(fp, "rb") as f:
+                    f.seek(s)
+                    body = f.read(e - s + 1)
+                self.send_response(206)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Range", "bytes %d-%d/%d" % (s, e, size))
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except Exception:
+                    pass
+                return
             with open(fp, "rb") as f:
-                return self._send(200, f.read(), ctype)
+                body = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except Exception:
+                pass
+            return
         except Exception:
             return self._json({"error": "read error"}, 500)
 
@@ -359,24 +444,31 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     url = "http://127.0.0.1:%d/stream/%s?remux=1" % (port, tid)
                     mode = "remux"
-                player = ""
-                for p in (r"C:\Program Files\VideoLAN\VLC\vlc.exe",
-                          r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe"):
-                    if os.path.isfile(p):
-                        player = p
-                        break
-                if not player:
-                    player = shutil.which("vlc") or ""
+                pref = (MGR.settings.get("play_player") or "auto") if MGR else "auto"
                 launched = False
-                if player:
+                used = ""
+                if pref == "default":
+                    # 系统默认播放器：直接打开本地文件（下载中无完整文件则退回给 URL）
                     try:
-                        subprocess.Popen([player, url], stdout=subprocess.DEVNULL,
-                                         stderr=subprocess.DEVNULL)
-                        launched = True
+                        if t.status == "done" and os.path.isfile(t.path):
+                            os.startfile(t.path)
+                            launched = True
+                            used = "系统默认播放器"
                     except Exception:
                         pass
+                else:
+                    player = _find_player(pref)
+                    if player:
+                        exe, used = player
+                        try:
+                            subprocess.Popen([exe, url], stdout=subprocess.DEVNULL,
+                                             stderr=subprocess.DEVNULL)
+                            launched = True
+                        except Exception:
+                            pass
                 return self._json({"ok": True, "url": url, "launched": launched,
-                                   "mode": mode, "name": t.name})
+                                   "mode": mode, "name": t.name,
+                                   "player": used, "pref": pref})
             if path == "/api/settings":
                 return self._json({"settings": MGR.update_settings(body)})
             if path == "/api/settings/import":
