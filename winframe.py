@@ -650,9 +650,11 @@ def _adopt(hwnd):
             if w >= 800 and h >= 500:
                 vx, vy = u.GetSystemMetrics(76), u.GetSystemMetrics(77)
                 vw, vh = u.GetSystemMetrics(78), u.GetSystemMetrics(79)
-                w = max(600, min(w, vw))
-                h = max(400, min(h, vh))
-                x = max(vx, min(x, vx + vw - 240))
+                # keep a normal (non-maximized) window inside 95% of the
+                # work area so a stale full-screen rect can't blow up on launch
+                w = max(600, min(w, int(vw * 0.95)))
+                h = max(400, min(h, int(vh * 0.95)))
+                x = max(vx, min(x, vx + vw - max(240, w // 2)))
                 y = max(vy - cap, min(y, vy + vh - 160))
                 rect = (x, y, w, h)
         except Exception:
