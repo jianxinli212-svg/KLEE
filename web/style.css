@@ -24,6 +24,69 @@
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* ---------- character themes (v1.13.4) ---------- */
+:root[data-theme="raiden"] {
+  --bg: oklch(97.4% 0.012 300); --bg-inset: oklch(94.8% 0.022 300); --bg-raise: oklch(99.2% 0.006 300);
+  --bg-hover: oklch(92.6% 0.03 300); --bg-sel: oklch(93.5% 0.048 300);
+  --line: oklch(89% 0.028 300); --line-2: oklch(81% 0.05 300);
+  --text: oklch(31% 0.05 300); --text-2: oklch(46% 0.045 300); --text-3: oklch(61% 0.038 300);
+  --accent: oklch(54% 0.21 305); --accent-2: oklch(62% 0.19 305);
+  --accent-soft: oklch(92% 0.05 305); --accent-ink: oklch(99.5% 0.004 300);
+  --warn: oklch(70% 0.16 310);
+}
+:root[data-theme="nahida"] {
+  --bg: oklch(97.6% 0.011 135); --bg-inset: oklch(95% 0.02 135); --bg-raise: oklch(99.4% 0.005 135);
+  --bg-hover: oklch(92.8% 0.03 135); --bg-sel: oklch(93.8% 0.045 135);
+  --line: oklch(89% 0.025 135); --line-2: oklch(81% 0.048 135);
+  --text: oklch(31% 0.045 145); --text-2: oklch(46% 0.04 140); --text-3: oklch(61% 0.032 140);
+  --accent: oklch(58% 0.16 145); --accent-2: oklch(66% 0.15 145);
+  --accent-soft: oklch(92% 0.045 145); --accent-ink: oklch(99.5% 0.004 135);
+  --warn: oklch(72% 0.15 110);
+}
+:root[data-theme="zhongli"] {
+  --bg: oklch(97.4% 0.011 78); --bg-inset: oklch(94.6% 0.018 72); --bg-raise: oklch(99.2% 0.005 82);
+  --bg-hover: oklch(92.2% 0.028 65); --bg-sel: oklch(93% 0.04 60);
+  --line: oklch(88.5% 0.022 72); --line-2: oklch(80% 0.04 60);
+  --text: oklch(30% 0.042 58); --text-2: oklch(45% 0.035 58); --text-3: oklch(60% 0.028 62);
+  --accent: oklch(48% 0.115 62); --accent-2: oklch(56% 0.12 62);
+  --accent-soft: oklch(91% 0.038 70); --accent-ink: oklch(99.5% 0.004 82);
+  --warn: oklch(70% 0.13 75);
+}
+:root[data-theme="furina"] {
+  --bg: oklch(97.4% 0.012 235); --bg-inset: oklch(94.8% 0.02 235); --bg-raise: oklch(99.2% 0.006 235);
+  --bg-hover: oklch(92.6% 0.03 235); --bg-sel: oklch(93.5% 0.048 235);
+  --line: oklch(89% 0.026 235); --line-2: oklch(81% 0.05 235);
+  --text: oklch(31% 0.05 250); --text-2: oklch(46% 0.045 245); --text-3: oklch(61% 0.038 245);
+  --accent: oklch(56% 0.17 245); --accent-2: oklch(65% 0.15 245);
+  --accent-soft: oklch(92% 0.048 245); --accent-ink: oklch(99.5% 0.004 235);
+  --warn: oklch(72% 0.15 210);
+}
+
+/* ---------- klee easter egg bubble & speed rank badge ---------- */
+.brand-ico { cursor: pointer; transition: transform .2s var(--ease-spring, ease); }
+.brand-ico:hover { transform: rotate(-8deg) scale(1.08); }
+.brand-ico:active { transform: scale(.92); }
+.klee-bubble {
+  position: fixed; z-index: 9999; max-width: 260px; pointer-events: none;
+  background: var(--bg-raise); color: var(--text); border: 1.5px solid var(--accent);
+  border-radius: 16px 16px 16px 4px; padding: 9px 13px; font-size: 12.5px; font-weight: 600;
+  box-shadow: 0 10px 30px oklch(35% 0.06 45 / .18);
+  animation: kleePop .28s var(--ease-spring, cubic-bezier(.34,1.42,.64,1));
+}
+.klee-bubble.out { animation: kleeOut .22s ease forwards; }
+@keyframes kleePop { from { opacity: 0; transform: translateY(8px) scale(.85); } to { opacity: 1; transform: none; } }
+@keyframes kleeOut { to { opacity: 0; transform: translateY(-6px) scale(.95); } }
+.spark-rank {
+  font-size: 10px; font-weight: 700; letter-spacing: .02em; white-space: nowrap;
+  padding: 2px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+  border: 1px solid var(--line); transition: all .3s var(--ease);
+}
+.spark-wrap.idle .spark-rank { opacity: .45; }
+.spark-rank.r1 { background: oklch(93% 0.03 120); color: oklch(50% 0.1 140); }
+.spark-rank.r2 { background: oklch(92% 0.06 85); color: oklch(52% 0.13 70); }
+.spark-rank.r3 { background: oklch(92% 0.07 45); color: oklch(52% 0.17 35); }
+.spark-rank.r4 { background: oklch(90% 0.12 25); color: oklch(48% 0.22 25); }
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; }
 body {

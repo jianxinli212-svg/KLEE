@@ -17,7 +17,8 @@ const els = {
   statActive: $('statActive'), statLinks: $('statLinks'), statConns: $('statConns'),
   statDone: $('statDone'), statDest: $('statDest'), settingsMask: $('settingsMask'),
   settingsClose: $('settingsClose'), settingsCancel: $('settingsCancel'),
-  settingsSave: $('settingsSave'), setDest: $('setDest'), setSlots: $('setSlots'),
+  settingsSave: $('settingsSave'), setTheme: $('setTheme'), setKleeEaster: $('setKleeEaster'),
+  setDest: $('setDest'), setSlots: $('setSlots'),
   setConns: $('setConns'), setChunk: $('setChunk'), setConc: $('setConc'),
   setBrowse: $('setBrowse'), setAsk: $('setAsk'), quitBtn: $('quitBtn'),
   setClip: $('setClip'), setSound: $('setSound'), setAfterAll: $('setAfterAll'),
@@ -32,6 +33,7 @@ const els = {
   updPromptNotes: $('updPromptNotes'), updPromptGo: $('updPromptGo'), updPromptLater: $('updPromptLater'),
   quitCancel: $('quitCancel'), quitTray: $('quitTray'),
   shareTabs: $('shareTabs'), sparkWrap: $('sparkWrap'), sparkLine: $('sparkLine'), sparkFill: $('sparkFill'),
+  sparkRank: $('sparkRank'), brandIco: document.querySelector('.brand-ico'),
   histBtn: $('histBtn'), histMask: $('histMask'), histClose: $('histClose'), histDone: $('histDone'),
   histClear: $('histClear'), histSearch: $('histSearch'), histList: $('histList'), histNote: $('histNote'),
   setVerify: $('setVerify'), setAutoRetry: $('setAutoRetry'), setNotify: $('setNotify'),
@@ -794,6 +796,7 @@ function updateStats(st) {
   els.statDest.textContent = '→ ' + st.dest_dir;
   els.statDest.title = st.dest_dir;
   document.title = st.active > 0 ? 'KLEE · ' + fmtSpeed(st.speed) : 'KLEE — quark engine';
+  renderRank(st.speed || 0);
   pushSpeed(st.speed || 0);
 }
 
@@ -827,6 +830,68 @@ function renderSpark() {
   els.sparkLine.setAttribute('d', line);
   els.sparkFill.setAttribute('d', line + ' L' + W + ' ' + H + ' L0 ' + H + ' Z');
   els.sparkWrap.title = '最近 60 秒速度 · 当前 ' + fmtSpeed(speedHist[n - 1]) + ' · 峰值 ' + fmtSpeed(mx);
+}
+
+/* ---------- character theme + klee easter egg + speed rank (v1.13.4) ---------- */
+function applyTheme(name) {
+  const allowed = ['klee', 'raiden', 'nahida', 'zhongli', 'furina'];
+  document.documentElement.dataset.theme = allowed.includes(name) ? name : 'klee';
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = { klee: '#fbf6ef', raiden: '#f6f2fb', nahida: '#f2f9f0', zhongli: '#f8f4ec', furina: '#f0f5fb' }[name] || '#fbf6ef';
+}
+const KLEE_QUOTES = [
+  '锵锵——可莉登场！✨',
+  '可莉要炸鱼啦！💥',
+  '前面的区域，以后再来探索吧～',
+  '哒哒哒，最强的小小魔法师！🍀',
+  '可莉没有偷偷炸窗户哦！😳',
+  '要一起下资源吗？可莉帮你加速～⚡',
+  '好吧，可莉承认，是琴团长让我来的……',
+  '嗡嗡嗡——下载跑满啦！🎀',
+  '可莉的炸弹……啊不，是直链，超多的！',
+  '心动了吗？那就多下几个吧～🥳',
+];
+let kleeQuoteIdx = 0;
+function kleeEgg() {
+  const q = KLEE_QUOTES[kleeQuoteIdx % KLEE_QUOTES.length];
+  kleeQuoteIdx++;
+  const r = els.brandIco ? els.brandIco.getBoundingClientRect() : { left: 20, bottom: 60 };
+  const b = document.createElement('div');
+  b.className = 'klee-bubble';
+  b.textContent = q;
+  b.style.left = Math.max(8, Math.min(window.innerWidth - 280, r.left)) + 'px';
+  b.style.top = (r.bottom + 10) + 'px';
+  document.body.appendChild(b);
+  setTimeout(() => { b.classList.add('out'); setTimeout(() => b.remove(), 240); }, 2300);
+  try {
+    if (state.settings && state.settings.sound_on_done !== false) {
+      const a = new Audio('/klee_done.wav');
+      a.volume = 0.45;
+      a.play().catch(() => {});
+    }
+  } catch (_) {}
+}
+if (els.brandIco) {
+  els.brandIco.title = '点一下有惊喜 🎀';
+  els.brandIco.addEventListener('click', () => { if (state.kleeEaster !== false) kleeEgg(); });
+}
+const RANKS = [
+  { min: 0,    txt: '💤 待机', cls: '' },
+  { min: 0.1,  txt: '🐢 摸鱼', cls: 'r1' },
+  { min: 10,   txt: '🚗 稳健', cls: 'r2' },
+  { min: 50,   txt: '🚀 起飞', cls: 'r3' },
+  { min: 100,  txt: '⚡ 核爆', cls: 'r4' },
+];
+let lastRank = -1;
+function renderRank(speed) {
+  if (!els.sparkRank) return;
+  let idx = 0;
+  for (let i = 1; i < RANKS.length; i++) if (speed >= RANKS[i].min) idx = i;
+  if (idx === lastRank) return;
+  lastRank = idx;
+  const r = RANKS[idx];
+  els.sparkRank.textContent = r.txt;
+  els.sparkRank.className = 'spark-rank ' + r.cls;
 }
 
 els.taskList.addEventListener('click', async (e) => {
@@ -868,6 +933,9 @@ async function poll() {
     state.settings = snap.settings || state.settings;
     const sc = state.settings.ui_scale || 100;
     if (state.appliedScale !== sc) { state.appliedScale = sc; applyUiScale(sc); }
+    const th = state.settings.theme || 'klee';
+    if (state.appliedTheme !== th) { state.appliedTheme = th; applyTheme(th); }
+    state.kleeEaster = state.settings.klee_easter !== false;
     if (snap.pending && snap.pending.text) {
       els.linkInput.value = snap.pending.text;
       doParse();
@@ -903,6 +971,8 @@ async function openSettings() {
     els.setAutoUpdate.checked = s.auto_check_update !== false;
     els.setAfterAll.value = s.after_all || 'none';
     els.setUiScale.value = String(s.ui_scale || 100);
+    els.setTheme.value = s.theme || 'klee';
+    els.setKleeEaster.checked = s.klee_easter !== false;
     els.setMinFree.value = s.min_free_gb != null ? s.min_free_gb : 2;
     els.setSpeedLimit.value = s.speed_limit_mb != null ? s.speed_limit_mb : 0;
     els.setMaxHours.value = s.max_task_hours != null ? s.max_task_hours : 0;
@@ -977,6 +1047,8 @@ els.settingsSave.addEventListener('click', async () => {
     auto_check_update: els.setAutoUpdate.checked,
     after_all: els.setAfterAll.value,
     ui_scale: parseInt(els.setUiScale.value, 10) || 100,
+    theme: els.setTheme.value,
+    klee_easter: els.setKleeEaster.checked,
     min_free_gb: parseFloat(els.setMinFree.value) || 0,
     speed_limit_mb: parseFloat(els.setSpeedLimit.value) || 0,
     max_task_hours: parseFloat(els.setMaxHours.value) || 0,
@@ -1007,6 +1079,7 @@ els.settingsSave.addEventListener('click', async () => {
       body: JSON.stringify(body),
     });
     if (!r.ok) throw new Error('保存失败');
+    applyTheme(els.setTheme.value);
     closeSettings();
     toast('设置已保存', 'ok');
     refreshRemoteUrl();
@@ -1852,3 +1925,6 @@ function showParseSkeleton(show) {
     if (!state.parsed) els.srcEmpty.hidden = false;
   }
 }
+
+/* live theme preview while choosing in settings */
+if (els.setTheme) els.setTheme.addEventListener('change', () => applyTheme(els.setTheme.value));

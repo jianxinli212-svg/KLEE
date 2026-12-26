@@ -91,6 +91,11 @@ DEFAULT_SETTINGS = {
     "sub_interval_h": 6,      # subscription scan interval in hours
     # v1.10 reliability / polish
     "watchdog": True,         # spawn a watchdog sibling that relaunches after a crash
+    # v1.13.3: preferred player for 边下边播 (auto detects installed players)
+    "play_player": "auto",    # auto | potplayer | vlc | mpv | mpc | default
+    # v1.13.4: personality & fun
+    "theme": "klee",          # klee | raiden | nahida | zhongli | furina
+    "klee_easter": True,      # tapping the Klee icon plays a random quote
 }
 
 def _play_done_sound() -> bool:
@@ -1467,6 +1472,13 @@ class Manager:
             providers.set_uc_cookie(self.settings["uc_cookie"])
         if "post_cmd" in patch:
             self.settings["post_cmd"] = str(patch["post_cmd"] or "")[:500]
+        if "play_player" in patch:
+            self.settings["play_player"] = str(patch["play_player"] or "auto")
+        if "theme" in patch:
+            th = str(patch["theme"] or "klee")
+            self.settings["theme"] = th if th in ("klee", "raiden", "nahida", "zhongli", "furina") else "klee"
+        if "klee_easter" in patch:
+            self.settings["klee_easter"] = bool(patch["klee_easter"])
         if "webhook_url" in patch:
             self.settings["webhook_url"] = str(patch["webhook_url"] or "").strip()[:500]
         if "webhook_events" in patch:

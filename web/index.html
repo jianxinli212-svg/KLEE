@@ -23,6 +23,7 @@
         <path class="spark-fill" id="sparkFill" d=""></path>
         <path class="spark-line" id="sparkLine" d=""></path>
       </svg>
+      <span class="spark-rank" id="sparkRank" title="实时速度段位">💤 待机</span>
     </div>
     <form class="linkbar" id="parseForm" autocomplete="off">
       <div class="link-field">
@@ -238,6 +239,25 @@
           <button class="btn-ghost btn-sm" id="testNotifyBtn" type="button">测试</button>
           <input type="checkbox" id="setNotify" class="switch">
         </span>
+      </div>
+      <div class="field-row">
+        <label class="field">
+          <span class="field-label">🍀 主题皮肤</span>
+          <select id="setTheme" class="input">
+            <option value="klee">可莉 · 暖橘（默认）</option>
+            <option value="raiden">雷电将军 · 暮紫</option>
+            <option value="nahida">纳西妲 · 草绿</option>
+            <option value="zhongli">钟离 · 岩金</option>
+            <option value="furina">芙宁娜 · 水蓝</option>
+          </select>
+        </label>
+        <label class="switch-row" style="align-self:end;padding-bottom:8px">
+          <span class="switch-text">
+            <span class="field-label">🎀 可莉彩蛋</span>
+            <span class="field-sub">点顶栏可莉图标弹随机台词</span>
+          </span>
+          <input type="checkbox" id="setKleeEaster" class="switch">
+        </label>
       </div>
       <label class="switch-row">
         <span class="switch-text">
@@ -636,6 +656,7 @@
           <div class="tut-card"><div class="tut-card-t">批量一次粘贴</div><div class="tut-card-d">一次粘贴多条链接会自动拆分成多个解析页签，左侧顶部切换查看，不会互相覆盖。</div></div>
           <div class="tut-card"><div class="tut-card-t">保存位置随心选</div><div class="tut-card-d">点「下载选中」可弹窗选目录（支持选任意硬盘），也可以在设置里固定默认目录、关闭每次询问。</div></div>
           <div class="tut-card"><div class="tut-card-t">断点续传不白下</div><div class="tut-card-d">关软件、暂停或中途断网都不怕，已下载的分片会保留，下次启动自动接着下。</div></div>
+          <div class="tut-card"><div class="tut-card-t">🍀 换个心情 · 主题与彩蛋</div><div class="tut-card-d">设置里可切 5 套原神角色主题（可莉 / 雷电 / 纳西妲 / 钟离 / 芙宁娜）；点顶栏可莉图标还有随机台词彩蛋，速度折线旁会显示实时段位徽章。</div></div>
         </div>
       </section>
       <section class="tut-slide" data-step="1" hidden>
