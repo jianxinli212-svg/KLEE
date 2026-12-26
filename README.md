@@ -17,7 +17,13 @@
 
 > 全新录制！用**没用过的多类型素材包**（4K 视频 / 安装包 / 压缩包 / 无损音频 / PDF），真实演示从贴链接到完成弹窗的完整流程，带可莉语音讲解。**软件内置这份视频**（新手教程 → `▶ 视频演示` 页签），离线也能看。
 
-[![▶ 点击观看 KLEE 使用教程视频](docs/images/06-tutorial-video.jpg)](docs/KLEE-软件使用教程.mp4)
+> 💡 **不用下载就能看**：下面这段 GIF 会自动循环播放（下载推进 → 可莉完成弹窗）；想看完整 2 分 45 秒，点下方「▶ 在线播放」在 GitHub 页面里直接看，或打开软件新手教程的 `▶ 视频演示` 页签离线看。
+
+![▶ KLEE 演示动图（自动循环）](docs/images/demo-preview.gif)
+
+- 🖥️ [▶ 在线播放完整版（GitHub 内置播放器，无需下载）](https://github.com/jianxinli212-svg/KLEE/blob/main/docs/KLEE-tutorial.mp4)
+- 📥 [⬇ 下载高清原片](https://github.com/jianxinli212-svg/KLEE/releases/download/v1.13.3/KLEE-tutorial.mp4)（5.1 MB，1456×900）· [仓库文件](docs/KLEE-tutorial.mp4)
+- 📦 软件内置离线版：`web/tutorial.mp4`（1.6 MB，960×594）
 
 | 时间 | 章节 | 看点 |
 |---|---|---|
@@ -33,8 +39,6 @@
 | `01:58` | 🪄 浏览器扩展 · 使用 | 网页嗅探卡片 → 一键送进 KLEE |
 | `02:08` | 📱 手机遥控 | 扫码 / 配对码远程管任务 |
 | `02:40` | 🙏 感谢观看 | 核心用法回顾 |
-
-📥 高清原片：[仓库内播放](docs/KLEE-软件使用教程.mp4) / [Release 直链下载](https://github.com/jianxinli212-svg/KLEE/releases/download/v1.13.3/KLEE-tutorial.mp4)（5.1 MB，1456×900） · 软件内置离线版：`web/tutorial.mp4`（1.6 MB，960×594）
 
 ---
 
