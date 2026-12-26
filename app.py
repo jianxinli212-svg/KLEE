@@ -89,6 +89,31 @@ def _mark_clean_exit():
         pass
 
 
+_MAIN_MUTEX_HANDLE = None
+
+
+def _main_instance_mutex():
+    """Named mutex so two rapid double-clicks cannot boot two KLEE servers
+    (the old check-then-bind race gave '双开': two windows, two ports).
+    Returns True when we own it, False when another main instance holds it."""
+    global _MAIN_MUTEX_HANDLE
+    try:
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateMutexW.restype = ctypes.c_void_p
+        k.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        h = k.CreateMutexW(None, False, "Local\\KLEE_MainInstance_v1")
+        err = ctypes.get_last_error()
+        if not h:
+            return True  # cannot create -> fail open
+        if err == 183:  # ERROR_ALREADY_EXISTS
+            k.CloseHandle(ctypes.c_void_p(h))
+            return False
+        _MAIN_MUTEX_HANDLE = h
+        return True
+    except Exception:
+        return True
+
+
 def _watchdog_mutex():
     """Single-guardian lock: a second --watchdog exits if one is already alive."""
     wp = os.path.join(engine.DATA_DIR, "watchdog.pid")
@@ -302,6 +327,23 @@ def is_klee_running(port):
         return False
 
 
+def _focus_running_window(port, url):
+    """A second launch must bring the EXISTING window to the front, not open
+    another Edge window (that's the "双开" bug).  Only fall back to opening a
+    new window when the running instance has no window at all."""
+    try:
+        req = urllib.request.Request("http://127.0.0.1:%d/api/win/show" % port, data=b"{}",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            j = json.loads(r.read().decode("utf-8", "replace"))
+            if j.get("ok"):
+                return True
+    except Exception:
+        pass
+    server.open_window(url)
+    return False
+
+
 def find_port(prefer=PREFERRED_PORT, tries=40):
     for p in range(prefer, prefer + tries):
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -422,7 +464,25 @@ def main():
     no_open = "--no-open" in sys.argv
     exit_on_close = "--exit-on-close" in sys.argv
 
-    # an instance is already running -> just bring up its window (links forwarded via /api/quick)
+    # an instance is already running -> focus its existing window (never open a second one)
+    if not no_open and not _main_instance_mutex():
+        # another main instance is starting (or already up): wait for its API, then focus it
+        for _ in range(60):
+            if is_klee_running(PREFERRED_PORT):
+                break
+            time.sleep(0.25)
+        if is_klee_running(PREFERRED_PORT):
+            write_port(PREFERRED_PORT)
+            sent = submit_cli_links(PREFERRED_PORT)
+            url = "http://127.0.0.1:%d/" % PREFERRED_PORT
+            if not sent:
+                if use_browser:
+                    import webbrowser
+                    webbrowser.open(url)
+                else:
+                    _focus_running_window(PREFERRED_PORT, url)
+        return
+
     if is_klee_running(PREFERRED_PORT) and not no_open:
         write_port(PREFERRED_PORT)
         sent = submit_cli_links(PREFERRED_PORT)
@@ -432,7 +492,7 @@ def main():
                 import webbrowser
                 webbrowser.open(url)
             else:
-                server.open_window(url)
+                _focus_running_window(PREFERRED_PORT, url)
         return
 
     port = find_port()

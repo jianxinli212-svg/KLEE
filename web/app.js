@@ -235,12 +235,20 @@ async function doParse() {
   const errs = [];
   let lastIdx = -1;
   for (let i = 0; i < segs.length; i++) {
-    els.parseBtn.textContent = segs.length > 1 ? ('解析中 ' + (i + 1) + '/' + segs.length) : '解析中';
+    const baseTxt = segs.length > 1 ? ('解析中 ' + (i + 1) + '/' + segs.length) : '解析中';
+    els.parseBtn.textContent = baseTxt;
+    const t0 = Date.now();
+    const tick = setInterval(() => {
+      els.parseBtn.textContent = baseTxt + ' ' + Math.floor((Date.now() - t0) / 1000) + 's';
+    }, 1000);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 120000);
     try {
       const r = await fetch('/api/parse', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: segs[i] }),
+        body: JSON.stringify({ text: segs[i] }), signal: ctl.signal,
       });
+      clearTimeout(timer); clearInterval(tick);
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || '解析失败');
       let idx = state.shares.findIndex((s) => s.pwd_id === j.pwd_id && (s.pan || 'quark') === (j.pan || 'quark'));
@@ -255,7 +263,8 @@ async function doParse() {
       lastIdx = idx;
       okN++;
     } catch (e) {
-      errs.push(e.message || '解析失败');
+      clearTimeout(timer); clearInterval(tick);
+      errs.push(e.name === 'AbortError' ? '解析超时（120 秒），请检查网络后重试' : (e.message || '解析失败'));
     }
   }
   els.parseBtn.disabled = false;

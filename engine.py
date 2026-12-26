@@ -370,18 +370,48 @@ class QuarkError(Exception):
 
 # --------------------------------------------------------------------------- quark api
 
-def http_json(url: str, method: str = "GET", body=None, timeout: int = 25):
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    req = urllib.request.Request(url, data=data, headers=API_HDRS, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8", "replace"))
-    except urllib.error.HTTPError as e:
+# IPv4-first DNS.  Some Windows 11 / home-router setups hand out IPv6 (AAAA)
+# records for drive-pc.quark.cn but cannot actually route IPv6; urllib would
+# try the AAAA address first and hang until the socket timeout, making
+# "解析" look stuck for minutes.  Sort IPv4 first (stable) so IPv6 is only
+# used as a fallback when no IPv4 address exists.
+_ORIG_GETADDRINFO = socket.getaddrinfo
+
+
+def _getaddrinfo_v4_first(host, port, family=0, type=0, proto=0, flags=0):
+    res = _ORIG_GETADDRINFO(host, port, family, type, proto, flags)
+    if family == 0:
         try:
-            txt = e.read().decode("utf-8", "replace")[:200]
+            res.sort(key=lambda item: 0 if item[0] == socket.AF_INET else 1)
         except Exception:
-            txt = ""
-        raise QuarkError("HTTP %s %s" % (e.code, txt))
+            pass
+    return res
+
+
+socket.getaddrinfo = _getaddrinfo_v4_first
+
+
+def http_json(url: str, method: str = "GET", body=None, timeout: int = 25, retries: int = 1):
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    last = None
+    for attempt in range(retries + 1):
+        req = urllib.request.Request(url, data=data, headers=API_HDRS, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8", "replace"))
+        except urllib.error.HTTPError as e:
+            try:
+                txt = e.read().decode("utf-8", "replace")[:200]
+            except Exception:
+                txt = ""
+            raise QuarkError("HTTP %s %s" % (e.code, txt))
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            last = e
+            if attempt < retries:
+                time.sleep(0.6)
+                continue
+    reason = getattr(last, "reason", None) or last
+    raise QuarkError("网络请求失败：%s（请检查网络或系统代理设置）" % (reason,))
 
 
 def parse_link(text: str):

@@ -216,6 +216,8 @@ class UCProvider(BaseProvider):
             except Exception:
                 txt = ""
             raise PanError("UC HTTP %s %s" % (e.code, txt))
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise PanError("UC 网络请求失败：%s（请检查网络或系统代理设置）" % (getattr(e, "reason", None) or e,))
 
     def _cookie(self):
         return MGR_COOKIE
