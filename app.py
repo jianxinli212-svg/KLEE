@@ -412,7 +412,36 @@ def submit_cli_links(port):
         return False
 
 
+def _enable_dpi_awareness():
+    """Per-monitor DPI awareness for this process.
+
+    Without it Windows *virtualizes* every coordinate this process sees or
+    sends (GetWindowRect / GetClientRect / SetWindowRgn are all scaled by the
+    display scale factor).  On a 125% / 150% scaled display that makes the
+    window region cover only 1/1.25 = 80% of the real window: the page renders
+    in the top-left corner and the rest of the window shows Chromium's dark
+    background ("有部分看不到 / 内容变小").  Edge itself is per-monitor DPI
+    aware, so we must be too.
+    """
+    try:
+        if ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+            return True   # PER_MONITOR_AWARE_V2
+    except Exception:
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)   # PROCESS_PER_MONITOR_DPI_AWARE
+        return True
+    except Exception:
+        pass
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+        return True
+    except Exception:
+        return False
+
+
 def main():
+    _enable_dpi_awareness()
     threading.stack_size(256 * 1024)
     # detached sibling launched by the updater: swap the binary after the parent exits
     if "--apply-update" in sys.argv:

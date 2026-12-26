@@ -647,6 +647,16 @@ def _adopt(hwnd):
     if saved and isinstance(saved.get("rect"), (list, tuple)) and len(saved["rect"]) == 4:
         try:
             x, y, w, h = [int(v) for v in saved["rect"]]
+            # Older builds ran DPI-unaware, so their saved rect was in
+            # virtualized (logical) pixels.  We are per-monitor DPI aware now:
+            # scale those legacy values up to physical pixels once.
+            if saved.get("v") != 2:
+                try:
+                    k = _dpi_scale(hwnd) or 1.0
+                    if k != 1.0:
+                        x, y, w, h = [int(round(v * k)) for v in (x, y, w, h)]
+                except Exception:
+                    pass
             if w >= 800 and h >= 500:
                 vx, vy = u.GetSystemMetrics(76), u.GetSystemMetrics(77)
                 vw, vh = u.GetSystemMetrics(78), u.GetSystemMetrics(79)
@@ -1021,9 +1031,9 @@ def start(icon_path, on_open, on_exit, on_notify_click=None, balloon_icon=None, 
                         elif key != saved_key and (time.time() - pending_since) >= 0.7:
                             saved_key = key
                             if key[0]:
-                                _save_win_state({"maxed": True, "rect": list(key[1])})
+                                _save_win_state({"v": 2, "maxed": True, "rect": list(key[1])})
                             else:
-                                _save_win_state({"maxed": False, "rect": list(cur)})
+                                _save_win_state({"v": 2, "maxed": False, "rect": list(cur)})
                 else:
                     last = None
             except Exception:
