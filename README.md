@@ -34,7 +34,7 @@
 | `02:08` | 📱 手机遥控 | 扫码 / 配对码远程管任务 |
 | `02:40` | 🙏 感谢观看 | 核心用法回顾 |
 
-📥 高清原片：[KLEE-软件使用教程.mp4](docs/KLEE-软件使用教程.mp4)（5.1 MB，1456×900） · 软件内置离线版：`web/tutorial.mp4`（1.6 MB，960×594）
+📥 高清原片：[仓库内播放](docs/KLEE-软件使用教程.mp4) / [Release 直链下载](https://github.com/jianxinli212-svg/KLEE/releases/download/v1.13.3/KLEE-tutorial.mp4)（5.1 MB，1456×900） · 软件内置离线版：`web/tutorial.mp4`（1.6 MB，960×594）
 
 ---
 
