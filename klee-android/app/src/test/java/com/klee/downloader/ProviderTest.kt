@@ -35,7 +35,7 @@ class ProviderTest {
         println("UC token ok: title=${session.title} stokenLen=${session.stoken.length}")
         assertTrue(session.stoken.isNotEmpty())
 
-        val (tree, _) = PanApi.buildTree(session, maxDirs = 3, maxDepth = 2)
+        val (tree, _) = PanApi.buildTree(session, maxDirs = 3, maxDepth = 3)
         val files = ArrayList<PanNode>()
         fun flat(ns: List<PanNode>) {
             for (n in ns) {

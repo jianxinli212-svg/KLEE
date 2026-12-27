@@ -5,7 +5,7 @@
 **粘贴分享链接 → 勾选文件 → 多直链并行下载** ⚡
 免登录 · 免解析站 · 不限文件大小 · 单文件 exe 免安装 · 全免费
 
-![KLEE](https://img.shields.io/badge/version-v1.13.9-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.8-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
+![KLEE](https://img.shields.io/badge/version-v1.13.9-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
 
 > 「锵锵——下载完成！」 🎀 可莉陪你把每一份分享稳稳下完 ~
 
@@ -240,6 +240,11 @@
 - **解析 / 建任务更快**：目录树并发 6→12 线程、分页间隔 0.08→0.02s、API 超时 25→12s；点「下载选中」时若解析已带 `fid_token` 不再重复逐页拉目录（`fresh_token` 只在缺 token 时触发），大文件分享明显更早进入下载
 - **解析可取消**：解析中「解析」按钮变「取消解析」，点一下立即中断后端请求，不用再等 120 秒超时
 - **取消 / 暂停秒响应**：签名等 urllib 请求纳入可中断注册表，取消时立即关闭；576 个工作线程的回收改为 2 秒总截止时间（原先逐线程 3 秒、最坏 29 分钟），半截文件与状态随之立刻清理
+
+## Android v2.9 更新（大文件解析提速 + 取消秒响应）
+
+- **根目录先出**：拿到分享 token 和根目录第一页就立刻显示文件、恢复下载按钮，后台 6 线程并行补扫全目录并实时报进度；解析中按钮变「取消解析」，可随时中断
+- **取消 / 移除秒响应**：维护每任务 OkHttp Call 注册表，取消或全部暂停时立即 `call.cancel()` 打断阻塞读，当场置「已取消」+ 删半截文件 + 撤通知；「移除」改由服务统一处理，避免活跃下载复活文件
 
 ## v1.13.8 更新（修复 MKV 等格式「边下边播」卡「即将播放」+ 黑窗）
 

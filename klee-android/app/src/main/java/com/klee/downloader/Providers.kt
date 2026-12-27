@@ -8,7 +8,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 const val PAN_QUARK = "quark"
 const val PAN_UC = "uc"
@@ -94,10 +98,25 @@ object PanApi {
     private val jsonType = "application/json;charset=UTF-8".toMediaType()
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
+
+    /** Dedicated client for share parsing; cancelParse() aborts in-flight token/detail calls at once. */
+    private val parseClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    fun cancelParse() {
+        try {
+            parseClient.dispatcher.cancelAll()
+        } catch (_: Exception) {
+        }
+    }
 
     private fun enc(v: String): String = URLEncoder.encode(v, "UTF-8")
 
@@ -123,23 +142,23 @@ object PanApi {
         mapOf("User-Agent" to UC_UA, "Referer" to "$UC_ORIGIN/")
     }
 
-    private fun getJson(url: String, pan: String): JSONObject {
+    private fun getJson(url: String, pan: String, useParseClient: Boolean = false): JSONObject {
         val req = Request.Builder().url(url).apply {
             apiHeaders(pan).forEach { (k, v) -> header(k, v) }
         }.build()
-        client.newCall(req).execute().use { resp ->
+        (if (useParseClient) parseClient else client).newCall(req).execute().use { resp ->
             val txt = resp.body?.string() ?: ""
             if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}: ${txt.take(160)}")
             return JSONObject(txt)
         }
     }
 
-    private fun postJson(url: String, pan: String, body: JSONObject): JSONObject {
+    private fun postJson(url: String, pan: String, body: JSONObject, useParseClient: Boolean = false): JSONObject {
         val req = Request.Builder().url(url)
             .post(body.toString().toRequestBody(jsonType))
             .apply { apiHeaders(pan).forEach { (k, v) -> header(k, v) } }
             .build()
-        client.newCall(req).execute().use { resp ->
+        (if (useParseClient) parseClient else client).newCall(req).execute().use { resp ->
             val txt = resp.body?.string() ?: ""
             if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}: ${txt.take(160)}")
             return JSONObject(txt)
@@ -150,7 +169,7 @@ object PanApi {
         val base = if (link.pan == PAN_QUARK) QUARK_API else UC_API
         val pr = if (link.pan == PAN_QUARK) "ucpro" else "UCBrowser"
         val body = JSONObject().put("pwd_id", link.pwdId).put("passcode", link.passcode)
-        val j = postJson("$base/share/sharepage/token?pr=$pr&fr=pc", link.pan, body)
+        val j = postJson("$base/share/sharepage/token?pr=$pr&fr=pc", link.pan, body, useParseClient = true)
         if (j.optInt("code", -1) != 0) {
             throw RuntimeException(
                 j.optString("message", j.optString("msg", "token 失败 code=${j.optInt("code")}"))
@@ -170,7 +189,7 @@ object PanApi {
         val qs = "pr=$pr&fr=pc&pwd_id=${enc(s.pwdId)}&stoken=${enc(s.stoken)}" +
             "&pdir_fid=${enc(pdirFid)}&force=0&_page=$page&_size=$size" +
             "&_fetch_banner=1&_fetch_share=1&_fetch_total=1&_sort=${enc("file_type:asc,file_name:asc")}"
-        val j = getJson("$base/share/sharepage/detail?$qs", s.pan)
+        val j = getJson("$base/share/sharepage/detail?$qs", s.pan, useParseClient = true)
         if (j.optInt("code", -1) != 0) {
             throw RuntimeException(
                 j.optString("message", j.optString("msg", "detail 失败 code=${j.optInt("code")}"))
@@ -223,35 +242,91 @@ object PanApi {
         return url
     }
 
-    /** Recursively walk the share tree (bounded). Returns (top-level nodes, file count). */
-    fun buildTree(s: PanSession, maxDirs: Int = 60, maxDepth: Int = 5): Pair<List<PanNode>, Int> {
-        var files = 0
+    /**
+     * Walk the share tree with up to 6 concurrent directory requests (bounded).
+     * Serial recursion was the main reason a large share took tens of seconds to parse.
+     * Returns (top-level nodes, file count).
+     */
+    fun buildTree(
+        s: PanSession,
+        maxDirs: Int = 80,
+        maxDepth: Int = 5,
+        onProgress: ((dirs: Int, files: Int) -> Unit)? = null,
+        isCancelled: (() -> Boolean)? = null
+    ): Pair<List<PanNode>, Int> {
+        val globalMaxDirs = maxDirs * maxDepth
+        val dirsSeen = AtomicInteger(0)
+        val filesSeen = AtomicInteger(0)
+        val rootNodes = ArrayList<PanNode>()
+        val pool = Executors.newFixedThreadPool(6)
+        val queue = ConcurrentLinkedQueue<Future<*>>()
 
-        fun walk(pdirFid: String, relpath: String, depth: Int): List<PanNode> {
-            val nodes = ArrayList<PanNode>()
+        fun listAll(pdirFid: String): List<PanNode> {
+            val out = ArrayList<PanNode>()
             var page = 1
             while (true) {
+                if (isCancelled?.invoke() == true) break
                 val (lst, total) = detail(s, pdirFid, page)
-                for (n in lst) {
-                    val path = if (relpath.isEmpty()) n.name else "$relpath/${n.name}"
-                    nodes.add(n.copy(relpath = path))
-                }
+                out.addAll(lst)
                 if (page * lst.size >= total || lst.isEmpty()) break
                 page++
             }
-            for (n in nodes) if (!n.dir) files++
-            if (depth < maxDepth) {
-                var taken = 0
-                for (n in nodes) {
-                    if (!n.dir) continue
-                    if (taken >= maxDirs) break
-                    taken++
-                    n.children.addAll(walk(n.fid, n.relpath, depth + 1))
-                }
-            }
-            return nodes
+            return out
         }
 
-        return walk("0", "", 0) to files
+        fun submitDir(dir: PanNode, depth: Int) {
+            if (isCancelled?.invoke() == true) return
+            if (depth > maxDepth) return
+            if (dirsSeen.get() >= globalMaxDirs) return
+            val ticket = dirsSeen.incrementAndGet()
+            if (ticket > globalMaxDirs) return
+            queue.add(pool.submit {
+                try {
+                    val children = listAll(dir.fid)
+                    val sub = ArrayList<PanNode>(children.size)
+                    for (n in children) {
+                        val path = if (dir.relpath.isEmpty()) n.name else "${dir.relpath}/${n.name}"
+                        sub.add(n.copy(relpath = path))
+                    }
+                    filesSeen.addAndGet(sub.count { !it.dir })
+                    onProgress?.invoke(dirsSeen.get(), filesSeen.get())
+                    dir.children.addAll(sub)
+                    var taken = 0
+                    for (n in sub) {
+                        if (!n.dir || taken >= maxDirs) continue
+                        taken++
+                        submitDir(n, depth + 1)
+                    }
+                } catch (_: Exception) {
+                    // one failed folder must not break the whole share
+                }
+            })
+        }
+
+        try {
+            for (n in listAll("0")) {
+                if (isCancelled?.invoke() == true) break
+                val node = n.copy(relpath = n.name)
+                rootNodes.add(node)
+                if (!node.dir) filesSeen.incrementAndGet()
+            }
+            onProgress?.invoke(dirsSeen.get(), filesSeen.get())
+            var rootTaken = 0
+            for (n in rootNodes) {
+                if (!n.dir || rootTaken >= maxDirs) continue
+                rootTaken++
+                submitDir(n, 1)
+            }
+            while (isCancelled?.invoke() != true) {
+                val f = queue.poll() ?: break
+                try {
+                    f.get()
+                } catch (_: Exception) {
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+        return rootNodes to filesSeen.get()
     }
 }

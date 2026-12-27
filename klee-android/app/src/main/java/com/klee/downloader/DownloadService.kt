@@ -18,6 +18,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -28,6 +29,8 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -41,6 +44,7 @@ class DownloadService : Service() {
         const val ACTION_PAUSE = "com.klee.downloader.PAUSE"
         const val ACTION_RESUME = "com.klee.downloader.RESUME"
         const val ACTION_CANCEL = "com.klee.downloader.CANCEL"
+        const val ACTION_REMOVE = "com.klee.downloader.REMOVE"
         const val ACTION_RETRY = "com.klee.downloader.RETRY"
         const val ACTION_PAUSE_ALL = "com.klee.downloader.PAUSE_ALL"
         const val ACTION_RESUME_ALL = "com.klee.downloader.RESUME_ALL"
@@ -66,7 +70,26 @@ class DownloadService : Service() {
 
     private val activeIds: MutableSet<String> = Collections.synchronizedSet(HashSet())
     private val pumpLock = Any()
-    private val lastTaskNotif = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val lastTaskNotif = ConcurrentHashMap<String, String>()
+    /** In-flight OkHttp calls per task so cancel/pause can break out of blocking inp.read() instantly. */
+    private val activeCalls = ConcurrentHashMap<String, MutableList<Call>>()
+
+    private fun trackCall(taskId: String, call: Call) {
+        activeCalls.computeIfAbsent(taskId) { CopyOnWriteArrayList() }.add(call)
+    }
+
+    private fun untrackCall(taskId: String, call: Call) {
+        activeCalls[taskId]?.remove(call)
+    }
+
+    private fun abortCalls(taskId: String) {
+        activeCalls.remove(taskId)?.toList()?.forEach { c ->
+            try {
+                c.cancel()
+            } catch (_: Exception) {
+            }
+        }
+    }
     @Volatile
     private var lastPersistTick = 0L
 
@@ -80,8 +103,9 @@ class DownloadService : Service() {
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
             .build()
     }
 
@@ -103,6 +127,7 @@ class DownloadService : Service() {
         } catch (_: Exception) {
         }
         netCallback = null
+        activeCalls.keys.toList().forEach { abortCalls(it) }
         try {
             workers?.shutdownNow()
         } catch (_: Exception) {
@@ -193,6 +218,7 @@ class DownloadService : Service() {
             }
             ACTION_RESUME -> findTask(intent)?.let { resumeTask(it) }
             ACTION_CANCEL -> cancelTask(intent.getStringExtra(EXTRA_TASK_ID) ?: "")
+            ACTION_REMOVE -> removeTask(intent.getStringExtra(EXTRA_TASK_ID) ?: "")
             ACTION_RETRY -> findTask(intent)?.let { retryTask(it) }
             ACTION_PAUSE_ALL -> pauseAll()
             ACTION_RESUME_ALL -> resumeAll()
@@ -530,31 +556,39 @@ class DownloadService : Service() {
 
     private fun cancelTask(taskId: String) {
         val snap = DownloadStore.snapshot()
-        if (taskId.isEmpty()) {
-            for (t in snap) {
-                t.cancelRequested = true
-                if (t.status == "queued" || t.status == "paused" || t.status == "error") {
-                    deletePartial(t)
-                    t.status = "canceled"
-                }
-            }
-            return
-        }
-        val t = snap.firstOrNull { it.id == taskId } ?: return
-        t.cancelRequested = true
-        // queued / paused / error have no active worker: delete the partial file right here.
-        // downloading / signing are handled by the worker (CancelSignal -> sink.abort()).
-        if (t.status == "queued" || t.status == "paused" || t.status == "error") {
+        val targets = if (taskId.isEmpty()) snap else listOfNotNull(snap.firstOrNull { it.id == taskId })
+        for (t in targets) {
+            t.cancelRequested = true
+            // Break out of blocking inp.read() immediately instead of waiting for readTimeout.
+            abortCalls(t.id)
             deletePartial(t)
             t.status = "canceled"
+            t.speed = 0
+            t.segState = ""
+            t.done = 0
+            cancelTaskNotif(t)
         }
+        if (targets.isNotEmpty()) updateProgressNotification()
+    }
+
+    private fun removeTask(taskId: String) {
+        val t = DownloadStore.snapshot().firstOrNull { it.id == taskId } ?: return
+        t.cancelRequested = true
+        abortCalls(t.id)
+        synchronized(DownloadStore.tasks) { DownloadStore.tasks.remove(t) }
+        if (t.status != "done") deletePartial(t)
+        cancelTaskNotif(t)
+        DownloadStore.persist(applicationContext)
     }
 
     private fun pauseAll() {
         for (t in DownloadStore.snapshot()) {
             when (t.status) {
                 "queued" -> t.status = "paused"
-                "downloading", "signing" -> t.pauseRequested = true
+                "downloading", "signing" -> {
+                    t.pauseRequested = true
+                    abortCalls(t.id)
+                }
             }
         }
     }
@@ -607,10 +641,14 @@ class DownloadService : Service() {
             }
             t.status = "signing"
             t.error = ""
+            if (t.cancelRequested) throw CancelSignal()
+            if (t.pauseRequested) throw PauseSignal()
             val s = PanSession(t.pan, t.pwdId, t.passcode, t.stoken, "", "")
             val tok = if (t.fidToken.isNotEmpty()) t.fidToken else PanApi.findFidToken(s, t.pdirFid, t.fid)
+            if (t.cancelRequested) throw CancelSignal()
             val node = PanNode(t.fid, t.name, false, t.size, tok, t.relpath, t.pdirFid)
             val url = PanApi.sign(s, node)
+            if (t.cancelRequested) throw CancelSignal()
             t.status = "downloading"
             // big files: N concurrent byte-range segments (fresh start or multi resume);
             // small files / legacy single-stream partials stay on one connection
@@ -859,7 +897,10 @@ class DownloadService : Service() {
                         PanApi.downloadHeaders(s.pan).forEach { (k, v) -> header(k, v) }
                         header("Range", "bytes=${seg.cur}-${seg.end}")
                     }
-                    client.newCall(rb.build()).execute().use { resp ->
+                    val call = client.newCall(rb.build())
+                    trackCall(t.id, call)
+                    try {
+                        call.execute().use { resp ->
                         if (resp.code == 200) throw FallbackToSingle()
                         if (resp.code == 416) {
                             seg.cur = seg.end + 1
@@ -890,6 +931,9 @@ class DownloadService : Service() {
                                 t.done = doneRef.addAndGet(n.toLong())
                             }
                         }
+                        }
+                    } finally {
+                        untrackCall(t.id, call)
                     }
                     if (seg.cur <= seg.end) throw RuntimeException("分片连接提前结束")
                 } catch (e: PauseSignal) {
@@ -925,8 +969,14 @@ class DownloadService : Service() {
             for (sg in segList) futures.add(pool.submit { worker(sg) })
             var shutdownIssued = false
             while (true) {
+                if (t.cancelRequested || t.pauseRequested) {
+                    abortCalls(t.id)
+                    pool.shutdownNow()
+                    throw if (t.cancelRequested) CancelSignal() else PauseSignal()
+                }
                 if (!shutdownIssued && failRef.get()) {
                     shutdownIssued = true
+                    abortCalls(t.id)
                     pool.shutdownNow()
                 }
                 val now = System.currentTimeMillis()
@@ -1104,7 +1154,10 @@ class DownloadService : Service() {
             PanApi.downloadHeaders(s.pan).forEach { (k, v) -> header(k, v) }
         }
         if (resumeFrom > 0) reqBuilder.header("Range", "bytes=$resumeFrom-")
-        client.newCall(reqBuilder.build()).execute().use { resp ->
+        val call = client.newCall(reqBuilder.build())
+        trackCall(t.id, call)
+        try {
+            call.execute().use { resp ->
             if (resp.code == 416) {
                 t.done = if (t.size > 0) t.size else t.done
                 return
@@ -1165,6 +1218,9 @@ class DownloadService : Service() {
                 sink.detach()
                 throw e
             }
+            }
+        } finally {
+            untrackCall(t.id, call)
         }
     }
 

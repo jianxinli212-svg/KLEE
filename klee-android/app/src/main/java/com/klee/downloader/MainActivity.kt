@@ -124,6 +124,8 @@ class MainActivity : AppCompatActivity() {
 
     private val io = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
+    private val parseSeq = java.util.concurrent.atomic.AtomicInteger(0)
+    private var parsing = false
 
     private val dirPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -263,7 +265,7 @@ class MainActivity : AppCompatActivity() {
         rvFiles.layoutManager = LinearLayoutManager(this)
         rvFiles.adapter = fileAdapter
 
-        btnParse.setOnClickListener { doParse() }
+        btnParse.setOnClickListener { if (parsing) cancelParse() else doParse() }
         btnDownload.setOnClickListener { startDownload() }
         btnPaste.setOnClickListener {
             val txt = try {
@@ -948,9 +950,12 @@ class MainActivity : AppCompatActivity() {
             toast("没识别到夸克 / UC 分享链接")
             return
         }
-        btnParse.isEnabled = false
-        btnParse.text = "解析中…"
-        tvStatus.text = "解析中…"
+        val seq = parseSeq.incrementAndGet()
+        val alive: () -> Boolean = { parseSeq.get() == seq }
+        parsing = true
+        btnParse.isEnabled = true
+        btnParse.text = "取消解析"
+        tvStatus.text = "正在连接分享…"
         parseTools.visibility = View.GONE
         parseGuide.visibility = View.GONE
         fileAdapter.setItems(emptyList())
@@ -962,34 +967,88 @@ class MainActivity : AppCompatActivity() {
         io.execute {
             try {
                 val s = PanApi.token(link)
-                val (tr, _) = PanApi.buildTree(s)
-                val files = flattenAll(tr)
-                val totalSize = files.sumOf { it.size }
+                if (!alive()) return@execute
                 ui.post {
+                    if (alive()) tvStatus.text = "${s.title.ifEmpty { "分享" }} · 正在读取目录…"
+                }
+                // 根目录第一页先出：大文件可直接勾选下载，不必等整棵目录树扫完
+                val (rootPage, rootTotal) = PanApi.detail(s, "0", 1)
+                if (!alive()) return@execute
+                val rootNodes = rootPage.map { it.copy(relpath = it.name) }
+                ui.post {
+                    if (!alive()) return@post
                     session = s
-                    tree = tr
-                    curNodes = tr
+                    tree = rootNodes
+                    curNodes = rootNodes
                     pathStack.clear()
                     searchQ = ""
                     etSearch.setText("")
                     setChipsOnly("all")
-                    tvStatus.text = "${s.title.ifEmpty { "分享" }} · ${files.size} 个文件 · ${fmtSize(totalSize)}"
+                    tvStatus.text = "${s.title.ifEmpty { "分享" }} · 已显示首页 ${rootNodes.size} 项，正在后台扫描全部目录…"
                     parseTools.visibility = View.VISIBLE
+                    parsing = false
                     btnParse.isEnabled = true
                     btnParse.text = "解析"
                     renderList()
                 }
+                // 仅当还有子目录/后续页时后台并行补齐整棵树
+                if (rootNodes.none { it.dir } && rootPage.size >= rootTotal) return@execute
+                val (tr, _) = PanApi.buildTree(
+                    s,
+                    onProgress = { dirs, files ->
+                        ui.post {
+                            if (alive()) tvStatus.text =
+                                "${s.title.ifEmpty { "分享" }} · 后台扫描中：${dirs} 个目录 / ${files} 个文件 · 已可下载"
+                        }
+                    },
+                    isCancelled = { !alive() }
+                )
+                if (!alive()) return@execute
+                ui.post {
+                    if (!alive()) return@post
+                    tree = tr
+                    val files = flattenAll(tr)
+                    val totalSize = files.sumOf { it.size }
+                    curNodes = if (pathStack.isEmpty()) tr else resolvePath(tr, pathStack.map { it.first })
+                    tvStatus.text = "${s.title.ifEmpty { "分享" }} · ${files.size} 个文件 · ${fmtSize(totalSize)}"
+                    renderList()
+                }
             } catch (e: Exception) {
                 ui.post {
-                    tvStatus.text = "解析失败：${e.message ?: e.javaClass.simpleName}"
+                    if (!alive()) return@post
+                    parsing = false
                     btnParse.isEnabled = true
                     btnParse.text = "解析"
-                    parseTools.visibility = View.GONE
-                    parseGuide.visibility = View.VISIBLE
+                    if (session == null) {
+                        tvStatus.text = "解析失败：${e.message ?: e.javaClass.simpleName}"
+                        parseTools.visibility = View.GONE
+                        parseGuide.visibility = View.VISIBLE
+                    } else {
+                        tvStatus.text = "后台扫描未完成（已显示的文件可直接下载）：${e.message ?: e.javaClass.simpleName}"
+                    }
                     updateDownloadButton()
                 }
             }
         }
+    }
+
+    private fun cancelParse() {
+        parseSeq.incrementAndGet()
+        PanApi.cancelParse()
+        parsing = false
+        btnParse.isEnabled = true
+        btnParse.text = "解析"
+        tvStatus.text = if (session == null) "已取消解析" else "已停止后台扫描 · 已显示的文件可直接下载"
+        if (session == null) parseGuide.visibility = View.VISIBLE
+    }
+
+    private fun resolvePath(root: List<PanNode>, names: List<String>): List<PanNode> {
+        var cur = root
+        for (name in names) {
+            val next = cur.firstOrNull { it.dir && it.name == name }?.children ?: return root
+            cur = next
+        }
+        return cur
     }
 
     private fun startDownload() {
@@ -1084,41 +1143,11 @@ class MainActivity : AppCompatActivity() {
             "folder" -> openFolder(if (t.savedPath.isNotEmpty()) t.savedPath else "Download/KLEE/${t.name}")
             "copypath" -> copyText(if (t.savedPath.isNotEmpty()) t.savedPath else "Download/KLEE/${t.name}")
             "remove" -> {
-                synchronized(DownloadStore.tasks) { DownloadStore.tasks.remove(t) }
-                if (t.status != "done") {
-                    // 移除未完成任务时，把它留下的半截文件一并删掉（含自定义目录/MediaStore）
-                    t.cancelRequested = true
-                    deletePartial(t)
-                }
-                DownloadStore.persist(this)
+                // 交给服务统一 abort OkHttp 连接 + 删半截文件 + 移除任务，避免活跃下载复活文件
+                sendService(DownloadService.ACTION_REMOVE, t.id)
                 refreshTasks()
             }
         }
-    }
-
-    /** Delete remaining partial data of a task (content:// MediaStore/SAF or legacy file://). */
-    private fun deletePartial(t: DownloadStore.Task) {
-        try {
-            val u = t.uri
-            if (u.isNotEmpty()) {
-                if (u.startsWith("content://")) {
-                    try {
-                        contentResolver.delete(Uri.parse(u), null, null)
-                    } catch (_: Exception) {
-                    }
-                } else if (u.startsWith("file://")) {
-                    try {
-                        File(Uri.parse(u).path ?: "").delete()
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-        } catch (_: Exception) {
-        }
-        t.uri = ""
-        t.savedPath = ""
-        t.done = 0
-        t.segState = ""
     }
 
     /** Delete MediaStore Downloads entries left in IS_PENDING state (hidden partial files) not owned by any live task. */
