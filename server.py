@@ -225,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "获取直链失败：%s" % e}, 503)
         hdrs = t.download_headers() or {}
         hdr_txt = "".join("%s: %s\r\n" % (k, v) for k, v in hdrs.items())
-        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error",
+        cmd = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
                "-user_agent", hdrs.get("User-Agent") or "KLEE/1.10"]
         if hdr_txt:
             cmd += ["-headers", hdr_txt]
@@ -235,7 +235,8 @@ class Handler(BaseHTTPRequestHandler):
                 "-movflags", "frag_keyframe+empty_moov+default_base_moof",
                 "-f", "mp4", "pipe:1"]
         try:
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, creationflags=0x08000000)
         except Exception as e:
             return self._json({"error": "ffmpeg 启动失败：%s" % e}, 500)
         # stream without Content-Length: switch this connection to HTTP/1.0 semantics
@@ -437,14 +438,17 @@ class Handler(BaseHTTPRequestHandler):
                 if not t:
                     return self._json({"error": "任务不存在"}, 404)
                 port = self.server.server_address[1]
-                # finished -> local Range stream; in progress -> ffmpeg remux live stream
-                # (a partial local file with a tail moov atom or holes cannot be played directly)
-                if t.status == "done" or body.get("local"):
-                    url = "http://127.0.0.1:%d/stream/%s" % (port, tid)
-                    mode = "local"
-                else:
+                # MKV/TS/AVI etc. have headers at the front and play directly from the
+                # completed contiguous shard range via local Range stream. Only MP4/MOV
+                # families (moov atom at tail) need the slow single-connection ffmpeg remux.
+                ext = os.path.splitext(t.name or t.path or "")[1].lower()
+                needs_remux = (t.status != "done") and ext in (".mp4", ".m4v", ".mov")
+                if needs_remux and not body.get("local"):
                     url = "http://127.0.0.1:%d/stream/%s?remux=1" % (port, tid)
                     mode = "remux"
+                else:
+                    url = "http://127.0.0.1:%d/stream/%s" % (port, tid)
+                    mode = "local"
                 pref = (MGR.settings.get("play_player") or "auto") if MGR else "auto"
                 launched = False
                 used = ""
@@ -462,8 +466,9 @@ class Handler(BaseHTTPRequestHandler):
                     if player:
                         exe, used = player
                         try:
-                            subprocess.Popen([exe, url], stdout=subprocess.DEVNULL,
-                                             stderr=subprocess.DEVNULL)
+                            subprocess.Popen([exe, url], stdin=subprocess.DEVNULL,
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                             creationflags=0x08000000)
                             launched = True
                         except Exception:
                             pass

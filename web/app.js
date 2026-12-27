@@ -939,7 +939,9 @@ els.taskList.addEventListener('click', async (e) => {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ task_id: id }),
       })).json();
-      if (j.ok) toast(j.launched ? ('已用 ' + (j.player || '播放器') + ' 打开边下边播')
+      if (j.ok) toast(j.launched
+        ? ('已用 ' + (j.player || '播放器') + ' 打开边下边播' +
+           (j.mode === 'remux' ? '（MP4 单连接转码较慢，建议下载更多后再试）' : ''))
         : ('未找到可用播放器，播放地址：' + j.url + '（可粘贴到 PotPlayer / VLC / mpv）'), 'ok');
       else toast(j.error || '暂不可播放', 'err');
     } catch (_) { toast('播放启动失败', 'err'); }
@@ -1159,7 +1161,7 @@ function renderUpdateStatus(s) {
   els.updBarFill.style.width = Math.round((s.progress || 0) * 100) + '%';
   els.updNotes.hidden = !(s.available && s.notes);
   if (s.available && s.notes) els.updNotes.textContent = s.notes;
-  const cur = 'v' + (s.current || '1.13.7');
+  const cur = 'v' + (s.current || '1.13.8');
   // keep every on-screen version label in sync with the running exe
   const verEl = $('statVer');
   if (verEl) verEl.textContent = cur;
