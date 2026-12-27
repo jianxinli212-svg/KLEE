@@ -11,10 +11,10 @@
   --line-2: oklch(82% 0.042 55);
   --text: oklch(32% 0.045 45);
   --text-2: oklch(47% 0.038 48);
-  --text-3: oklch(62% 0.032 56);
-  --accent: oklch(63% 0.19 35);
-  --accent-2: oklch(69% 0.175 42);
-  --accent-soft: oklch(93% 0.05 45);
+  --text-3: oklch(53% 0.032 56);
+  --accent: oklch(57% 0.19 35);
+  --accent-2: oklch(59% 0.19 37);
+  --accent-soft: oklch(94.5% 0.04 45);
   --accent-ink: oklch(99.5% 0.004 82);
   --ok: oklch(60% 0.14 145);
   --err: oklch(57% 0.20 25);
@@ -29,36 +29,40 @@
   --bg: oklch(97.4% 0.012 300); --bg-inset: oklch(94.8% 0.022 300); --bg-raise: oklch(99.2% 0.006 300);
   --bg-hover: oklch(92.6% 0.03 300); --bg-sel: oklch(93.5% 0.048 300);
   --line: oklch(89% 0.028 300); --line-2: oklch(81% 0.05 300);
-  --text: oklch(31% 0.05 300); --text-2: oklch(46% 0.045 300); --text-3: oklch(61% 0.038 300);
-  --accent: oklch(54% 0.21 305); --accent-2: oklch(62% 0.19 305);
-  --accent-soft: oklch(92% 0.05 305); --accent-ink: oklch(99.5% 0.004 300);
+  --text: oklch(31% 0.05 300); --text-2: oklch(46% 0.045 300); --text-3: oklch(53% 0.038 300);
+  --accent: oklch(54% 0.21 305); --accent-2: oklch(58% 0.20 305);
+  --accent-soft: oklch(94% 0.04 305); --accent-ink: oklch(99.5% 0.004 300);
+  --accent-warm: oklch(72% 0.15 325); --err: oklch(52% 0.20 12);
   --warn: oklch(70% 0.16 310);
 }
 :root[data-theme="nahida"] {
   --bg: oklch(97.6% 0.011 135); --bg-inset: oklch(95% 0.02 135); --bg-raise: oklch(99.4% 0.005 135);
   --bg-hover: oklch(92.8% 0.03 135); --bg-sel: oklch(93.8% 0.045 135);
   --line: oklch(89% 0.025 135); --line-2: oklch(81% 0.048 135);
-  --text: oklch(31% 0.045 145); --text-2: oklch(46% 0.04 140); --text-3: oklch(61% 0.032 140);
-  --accent: oklch(58% 0.16 145); --accent-2: oklch(66% 0.15 145);
-  --accent-soft: oklch(92% 0.045 145); --accent-ink: oklch(99.5% 0.004 135);
+  --text: oklch(31% 0.045 145); --text-2: oklch(46% 0.04 140); --text-3: oklch(53% 0.032 140);
+  --accent: oklch(58% 0.16 145); --accent-2: oklch(62% 0.15 145);
+  --accent-soft: oklch(94% 0.04 145); --accent-ink: oklch(99.5% 0.004 135);
+  --accent-warm: oklch(72% 0.14 115); --err: oklch(52% 0.19 25);
   --warn: oklch(72% 0.15 110);
 }
 :root[data-theme="zhongli"] {
   --bg: oklch(97.4% 0.011 78); --bg-inset: oklch(94.6% 0.018 72); --bg-raise: oklch(99.2% 0.005 82);
   --bg-hover: oklch(92.2% 0.028 65); --bg-sel: oklch(93% 0.04 60);
   --line: oklch(88.5% 0.022 72); --line-2: oklch(80% 0.04 60);
-  --text: oklch(30% 0.042 58); --text-2: oklch(45% 0.035 58); --text-3: oklch(60% 0.028 62);
-  --accent: oklch(48% 0.115 62); --accent-2: oklch(56% 0.12 62);
-  --accent-soft: oklch(91% 0.038 70); --accent-ink: oklch(99.5% 0.004 82);
+  --text: oklch(30% 0.042 58); --text-2: oklch(45% 0.035 58); --text-3: oklch(52% 0.028 62);
+  --accent: oklch(48% 0.115 62); --accent-2: oklch(53% 0.12 62);
+  --accent-soft: oklch(93% 0.035 70); --accent-ink: oklch(99.5% 0.004 82);
+  --accent-warm: oklch(70% 0.12 48); --err: oklch(50% 0.18 28);
   --warn: oklch(70% 0.13 75);
 }
 :root[data-theme="furina"] {
   --bg: oklch(97.4% 0.012 235); --bg-inset: oklch(94.8% 0.02 235); --bg-raise: oklch(99.2% 0.006 235);
   --bg-hover: oklch(92.6% 0.03 235); --bg-sel: oklch(93.5% 0.048 235);
   --line: oklch(89% 0.026 235); --line-2: oklch(81% 0.05 235);
-  --text: oklch(31% 0.05 250); --text-2: oklch(46% 0.045 245); --text-3: oklch(61% 0.038 245);
-  --accent: oklch(56% 0.17 245); --accent-2: oklch(65% 0.15 245);
-  --accent-soft: oklch(92% 0.048 245); --accent-ink: oklch(99.5% 0.004 235);
+  --text: oklch(31% 0.05 250); --text-2: oklch(46% 0.045 245); --text-3: oklch(53% 0.038 245);
+  --accent: oklch(56% 0.17 245); --accent-2: oklch(60% 0.16 245);
+  --accent-soft: oklch(94% 0.04 245); --accent-ink: oklch(99.5% 0.004 235);
+  --accent-warm: oklch(72% 0.13 220); --err: oklch(52% 0.19 8);
   --warn: oklch(72% 0.15 210);
 }
 
@@ -79,7 +83,7 @@
 .spark-rank {
   font-size: 10px; font-weight: 700; letter-spacing: .02em; white-space: nowrap;
   padding: 2px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
-  border: 1px solid var(--line); transition: all .3s var(--ease);
+  border: 1px solid var(--line); transition: background-color .3s var(--ease), color .3s var(--ease), border-color .3s var(--ease);
 }
 .spark-wrap.idle .spark-rank { opacity: .45; }
 .spark-rank.r1 { background: oklch(93% 0.03 120); color: oklch(50% 0.1 140); }
@@ -169,7 +173,10 @@ input:focus-visible, select:focus-visible { outline: none; }
 }
 .btn-primary:hover { background: var(--accent-2); }
 .btn-primary:active { transform: translateY(1px); }
-.btn-primary:disabled { opacity: .45; cursor: default; transform: none; box-shadow: none; }
+.btn-primary:disabled {
+  opacity: 1; cursor: default; transform: none; box-shadow: none;
+  background: var(--bg-inset); color: var(--text-3); border: 1px solid var(--line);
+}
 
 .icon-btn {
   width: 34px; height: 34px; flex: none; display: grid; place-items: center;
@@ -383,7 +390,7 @@ input[type="checkbox"].cbx:indeterminate::after {
 .shard { flex: 1; background: var(--bg-inset); border-radius: 2px; position: relative; overflow: hidden; }
 .shard i {
   position: absolute; left: 0; right: 0; bottom: 0; height: 0%;
-  background: var(--accent); transition: height .35s var(--ease);
+  background: var(--accent); transition: height .28s linear;
 }
 .task[data-status="done"] .shard i { background: var(--ok); }
 .task[data-status="paused"] .shard i { background: var(--text-3); }
@@ -454,7 +461,7 @@ input[type="checkbox"].cbx:indeterminate::after {
   width: 470px; max-width: calc(100vw - 40px);
   background: var(--bg-raise); border: 1px solid var(--line-2); border-radius: 18px;
   box-shadow: 0 24px 60px oklch(30% 0.04 45 / .22);
-  animation: rise .22s var(--ease);
+  animation: rise .18s var(--ease);
 }
 .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px 12px; }
 .modal-head h2 { font-size: 15px; font-weight: 600; }
@@ -472,16 +479,11 @@ input[type="checkbox"].cbx:indeterminate::after {
 select.input { cursor: pointer; }
 .hint { font-size: 11.5px; color: var(--text-3); line-height: 1.7; }
 .ext-row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
-.fb-box { padding: 12px 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--bg-raise); gap: 8px; scroll-margin-top: 8px; }
-.fb-modal { width: 660px; max-width: calc(100vw - 36px); }
-.fb-box.fb-flash { animation: fbFlash 1.1s ease; }
-@keyframes fbFlash {
-  0%, 100% { border-color: var(--line); box-shadow: none; }
-  30% { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-}
+.fb-box { padding: 14px 15px; border: 1px solid var(--line); border-radius: 11px; background: var(--bg-raise); gap: 10px; }
 .fb-box .ext-row { justify-content: flex-start; flex-wrap: wrap; }
+.fb-modal { width: 660px; max-width: calc(100vw - 36px); }
 textarea.input { height: auto; min-height: 50px; padding: 8px 10px; resize: vertical; font-family: inherit; }
-#diagReport { font: 11px/1.55 ui-monospace, Consolas, monospace; max-height: 190px; white-space: pre-wrap; word-break: break-all; }
+#diagReport { font: 11px/1.55 ui-monospace, Consolas, monospace; max-height: 260px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pair-box {
   display: flex; align-items: center; gap: 13px; margin-top: 10px; padding: 11px 12px;
   border: 1px solid var(--line); border-radius: 11px; background: var(--bg-raise);
@@ -768,8 +770,8 @@ textarea.input { height: auto; min-height: 50px; padding: 8px 10px; resize: vert
   transform: translateY(-1px);
   box-shadow: 0 5px 14px color-mix(in oklch, var(--accent) 30%, transparent);
 }
-.btn-primary:active:not(:disabled) { transform: scale(0.965); box-shadow: 0 1px 4px color-mix(in oklch, var(--accent) 20%, transparent); }
-.btn-ghost:active, .icon-btn:active, .chip:active, .win-btn:active { transform: scale(0.95); }
+.btn-primary:active:not(:disabled) { transform: scale(0.965); box-shadow: 0 1px 4px color-mix(in oklch, var(--accent) 20%, transparent); transition-duration: .07s; transition-timing-function: ease-out; }
+.btn-ghost:active, .icon-btn:active, .chip:active, .win-btn:active { transform: scale(0.95); transition-duration: .07s; transition-timing-function: ease-out; }
 .icon-btn { border-radius: 10px; }
 
 /* 4. Task cards: lighter depth, lift on hover, warm progress, subtle actions */
@@ -785,12 +787,12 @@ textarea.input { height: auto; min-height: 50px; padding: 8px 10px; resize: vert
 }
 .shards { position: relative; height: 19px; gap: 2px; margin-bottom: 3px; }
 .shard { border-radius: 2.5px; }
-.shard i { border-radius: 2.5px; transition: height .48s var(--ease), background .3s var(--ease); }
+.shard i { border-radius: 2.5px; transition: height .28s linear, background .28s var(--ease); }
 .shards::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: -5px; height: 2px; border-radius: 99px;
   background: linear-gradient(90deg, var(--accent), var(--accent-warm));
   transform-origin: left center; transform: scaleX(var(--p, 0));
-  transition: transform .5s var(--ease); opacity: .8; pointer-events: none;
+  transition: transform .28s linear; opacity: .8; pointer-events: none;
 }
 .task[data-status="done"] .shards::after {
   background: linear-gradient(90deg, var(--accent), var(--accent-warm)); opacity: .85;
@@ -826,7 +828,7 @@ textarea.input { height: auto; min-height: 50px; padding: 8px 10px; resize: vert
 
 /* 5. Modal smooth close (in addition to rise-in) */
 .modal-mask { transition: opacity .18s var(--ease); }
-.modal { transition: transform .2s var(--ease), opacity .18s var(--ease); }
+.modal { transition: transform .18s var(--ease), opacity .18s var(--ease); }
 .modal-mask.closing { opacity: 0; pointer-events: none; }
 .modal-mask.closing .modal { animation: none; opacity: 0; transform: translateY(10px) scale(.985); }
 
@@ -853,32 +855,31 @@ textarea.input { height: auto; min-height: 50px; padding: 8px 10px; resize: vert
 .skel-row::after {
   content: ""; position: absolute; inset: 0;
   background: linear-gradient(90deg, transparent 0%, oklch(99.5% 0.008 82 / .9) 50%, transparent 100%);
-  transform: translateX(-100%); animation: skShimmer 1.45s ease-in-out infinite;
+  transform: translateX(-100%); animation: skShimmer 2.6s ease-in-out infinite;
 }
 @keyframes skShimmer { 0% { transform: translateX(-100%); } 65%, 100% { transform: translateX(100%); } }
 
 /* 8. Gentle idle float on the empty-state clover */
-.empty-clover img { animation: cloverFloat 5.6s ease-in-out infinite; }
+.empty-clover img { animation: cloverFloat 4.5s ease-in-out 1; }
 @keyframes cloverFloat {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-5px); }
 }
 
-/* File rows: soft stagger-in on first paint */
+/* File rows: soft stagger-in only on directory/share entry, never on search typing */
 @keyframes rowIn { from { opacity: 0; transform: translateX(-4px); } to { opacity: 1; transform: none; } }
-.file-list:not([hidden]) .frow { animation: rowIn .24s var(--ease) backwards; }
+.file-list.anim .frow { animation: rowIn .2s var(--ease) backwards; }
+.file-list.anim .frow:nth-child(1) { animation-delay: 0ms; }
+.file-list.anim .frow:nth-child(2) { animation-delay: 14ms; }
+.file-list.anim .frow:nth-child(3) { animation-delay: 28ms; }
+.file-list.anim .frow:nth-child(4) { animation-delay: 42ms; }
+.file-list.anim .frow:nth-child(5) { animation-delay: 56ms; }
+.file-list.anim .frow:nth-child(n+6) { animation-delay: 70ms; }
 .spark-wrap {
   background: var(--bg-inset); border: 1px solid var(--line);
   border-radius: 8px; padding: 4px 6px; width: 104px; height: 32px;
 }
 .spark-wrap.idle { width: 0; padding: 0; border-color: transparent; }
-.file-list:not([hidden]) .frow:nth-child(1) { animation-delay: 0ms; }
-.file-list:not([hidden]) .frow:nth-child(2) { animation-delay: 18ms; }
-.file-list:not([hidden]) .frow:nth-child(3) { animation-delay: 36ms; }
-.file-list:not([hidden]) .frow:nth-child(4) { animation-delay: 54ms; }
-.file-list:not([hidden]) .frow:nth-child(5) { animation-delay: 72ms; }
-.file-list:not([hidden]) .frow:nth-child(6) { animation-delay: 90ms; }
-.file-list:not([hidden]) .frow:nth-child(n+7) { animation-delay: 105ms; }
 
 /* v1.12: paste button inside the link bar */
 .link-paste {

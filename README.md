@@ -5,7 +5,7 @@
 **粘贴分享链接 → 勾选文件 → 多直链并行下载** ⚡
 免登录 · 免解析站 · 不限文件大小 · 单文件 exe 免安装 · 全免费
 
-![KLEE](https://img.shields.io/badge/version-v1.13.6-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.8-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
+![KLEE](https://img.shields.io/badge/version-v1.13.7-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.8-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
 
 > 「锵锵——下载完成！」 🎀 可莉陪你把每一份分享稳稳下完 ~
 
@@ -234,6 +234,12 @@
 | `.github/workflows/release.yml` | push 标签自动构建发布的 CI |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png / **tutorial.mp4 内置演示视频**） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.13.7 更新（视觉对比度与动效打磨）
+
+- **对比度过线**：次要文字 `--text-3` 与默认可莉主题 `--accent` 压到 WCAG AA 4.5:1 以上，修改日期列、反馈弹窗隐私说明与主按钮文字不再发虚；5 套角色主题同步补齐 `--accent-warm` / `--err`，雷电紫主题分片进度条不再露出橙色细线
+- **层级与状态**：反馈弹窗「提交 GitHub Issue」升为主按钮、「重新生成」降级；未选文件时的「下载选中」禁用态改中性浅底灰字；诊断报告预览框加高到 260px 且不再硬断单词
+- **动效节奏**：搜索打字 / 切筛选不再重播文件行 stagger；分片进度过渡 280ms linear 贴合 800ms 轮询，消除「跳一下、停半拍」；按钮按下 70ms 即时反馈、松开弹簧回弹；骨架扫光降速、空状态四叶草只动一次、弹窗开关统一 180ms
 
 ## v1.13.6 更新（一键诊断报告 + 反馈通道）
 

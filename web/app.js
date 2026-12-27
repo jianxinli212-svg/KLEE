@@ -377,12 +377,12 @@ function currentNodes() {
 
 function enterDir(node) {
   state.crumbs.push({ fid: node.fid, name: node.name, children: node.children || [] });
-  renderView();
+  renderView(true);
 }
 
 function gotoCrumb(idx) {
   state.crumbs = state.crumbs.slice(0, idx);
-  renderView();
+  renderView(true);
 }
 
 function renderCrumbs() {
@@ -430,14 +430,15 @@ function renderParsed() {
   els.treeFilter.hidden = false;
   els.srcFoot.hidden = false;
   els.srcEmpty.hidden = true;
-  renderView();
+  renderView(true);
 }
 
-function renderView() {
+function renderView(animate) {
   if (!state.parsed) return;
   renderCrumbs();
   const searching = isSearching();
   const list = els.fileList;
+  list.classList.toggle('anim', !!animate);
   list.innerHTML = '';
   els.listHead.hidden = false;
   list.hidden = false;
@@ -1158,7 +1159,7 @@ function renderUpdateStatus(s) {
   els.updBarFill.style.width = Math.round((s.progress || 0) * 100) + '%';
   els.updNotes.hidden = !(s.available && s.notes);
   if (s.available && s.notes) els.updNotes.textContent = s.notes;
-  const cur = 'v' + (s.current || '1.13.6');
+  const cur = 'v' + (s.current || '1.13.7');
   // keep every on-screen version label in sync with the running exe
   const verEl = $('statVer');
   if (verEl) verEl.textContent = cur;
@@ -1700,7 +1701,7 @@ async function generateDiagnosis(silent) {
     return '';
   } finally {
     els.diagBtn.disabled = false;
-    els.diagBtn.textContent = '生成诊断报告';
+    els.diagBtn.textContent = '重新生成';
   }
 }
 
