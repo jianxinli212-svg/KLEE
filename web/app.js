@@ -70,6 +70,10 @@ const els = {
   installUpdBtn: $('installUpdBtn'), updBar: $('updBar'), updBarFill: $('updBarFill'),
   updNotes: $('updNotes'),
   helpBtn: $('helpBtn'), helpFromSettingsBtn: $('helpFromSettingsBtn'),
+  feedbackBtn: $('feedbackBtn'), feedbackMask: $('feedbackMask'), feedbackClose: $('feedbackClose'),
+  openFeedbackFromSettingsBtn: $('openFeedbackFromSettingsBtn'),
+  diagBtn: $('diagBtn'), copyDiagBtn: $('copyDiagBtn'), issueBtn: $('issueBtn'),
+  diagNote: $('diagNote'), diagReport: $('diagReport'), diagIncludeLink: $('diagIncludeLink'),
   tutMask: $('tutMask'), tutClose: $('tutClose'), tutTabs: $('tutTabs'),
   tutSlides: $('tutSlides'), tutDots: $('tutDots'), tutPrev: $('tutPrev'), tutNext: $('tutNext'),
   tutVideo: $('tutVideo'), tutChapters: $('tutChapters'),
@@ -92,6 +96,7 @@ const state = {
   shareIdx: -1,
   history: [],
   lastMilestoneTs: 0,
+  lastLinkText: '',
   linkTaskId: '',
   linkFormat: 'aria2',
 };
@@ -130,11 +135,22 @@ function fmtEtaCn(sec) {
 }
 
 let toastTimer = null;
-function toast(msg, kind) {
+function toast(msg, kind, action) {
   els.toast.textContent = msg;
-  els.toast.className = 'toast show' + (kind ? ' ' + kind : '');
+  let btn = els.toast.querySelector('.toast-act');
+  if (action) {
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-act';
+      els.toast.appendChild(btn);
+    }
+    btn.textContent = action.label || '报告此问题';
+    btn.onclick = () => { els.toast.className = 'toast'; action.onClick(); };
+  } else if (btn) btn.remove();
+  els.toast.className = 'toast show' + (kind ? ' ' + kind : '') + (action ? ' has-act' : '');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { els.toast.className = 'toast'; }, 3200);
+  toastTimer = setTimeout(() => { els.toast.className = 'toast'; }, action ? 6500 : 3200);
 }
 
 /* ---------- parse (single link or many links pasted at once) ---------- */
@@ -261,6 +277,7 @@ async function doParse() {
         idx = state.shares.length - 1;
       }
       lastIdx = idx;
+      state.lastLinkText = segs[i];
       okN++;
     } catch (e) {
       clearTimeout(timer); clearInterval(tick);
@@ -280,7 +297,9 @@ async function doParse() {
         state.parsed.stats.files + ' 个文件 · ' + fmtSize(state.parsed.stats.size), 'ok');
     }
   } else {
-    toast(errs[0] || '解析失败', 'err');
+    const msg = errs[0] || '解析失败';
+    reportUiError('parse: ' + msg + ' | link=' + (segs[0] || ''), 'parse');
+    toast(msg + ' · ', 'err', { label: '报告此问题', onClick: () => openFeedback('解析失败：' + msg) });
   }
 }
 
@@ -1025,6 +1044,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !els.updPromptMask.hidden) { closeUpdatePrompt(); return; }
   if (e.key === 'Escape' && !els.histMask.hidden) { closeHistory(); return; }
   if (e.key === 'Escape' && !els.extMask.hidden) { closeExt(); return; }
+  if (e.key === 'Escape' && !els.feedbackMask.hidden) { closeModalSmooth(els.feedbackMask); return; }
   if (e.key === 'Escape' && !els.settingsMask.hidden) { closeSettings(); return; }
   if (e.key === 'Escape' && !els.linkMask.hidden) { closeModalSmooth(els.linkMask); return; }
   if (e.key === 'Escape' && !els.gSearchMask.hidden) { closeModalSmooth(els.gSearchMask); return; }
@@ -1138,7 +1158,7 @@ function renderUpdateStatus(s) {
   els.updBarFill.style.width = Math.round((s.progress || 0) * 100) + '%';
   els.updNotes.hidden = !(s.available && s.notes);
   if (s.available && s.notes) els.updNotes.textContent = s.notes;
-  const cur = 'v' + (s.current || '1.13.5');
+  const cur = 'v' + (s.current || '1.13.6');
   // keep every on-screen version label in sync with the running exe
   const verEl = $('statVer');
   if (verEl) verEl.textContent = cur;
@@ -1635,6 +1655,115 @@ els.selfTestBtn.addEventListener('click', async () => {
     ).join('\n');
   } catch (_) { els.selfTestResult.textContent = '自检请求失败'; }
   els.selfTestBtn.disabled = false;
+});
+
+/* ---------- feedback / diagnostic report (v1.13.6) ---------- */
+let diagText = '';
+async function reportUiError(msg, source) {
+  try {
+    await fetch('/api/ui-error', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: String(msg || '').slice(0, 500), source: source || 'js' }),
+    });
+  } catch (_) {}
+}
+
+function currentShareLink() {
+  if (state.lastLinkText) return state.lastLinkText;
+  const s = state.parsed || state.shares[state.shareIdx];
+  if (!s || !s.pwd_id) return '';
+  const host = (s.pan === 'uc') ? 'drive.uc.cn' : 'pan.quark.cn';
+  return 'https://' + host + '/s/' + s.pwd_id;
+}
+
+async function generateDiagnosis(silent) {
+  els.diagBtn.disabled = true;
+  els.diagBtn.textContent = '生成中…';
+  try {
+    const r = await fetch('/api/diagnose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        note: (els.diagNote.value || '').trim(),
+        selftest: true,
+        include_link: !!els.diagIncludeLink.checked,
+        link: currentShareLink(),
+      }),
+    });
+    const j = await r.json();
+    diagText = j.report || '';
+    els.diagReport.textContent = diagText;
+    els.diagReport.hidden = false;
+    if (!silent) toast('诊断报告已生成（已自动脱敏）', 'ok');
+    return diagText;
+  } catch (_) {
+    if (!silent) toast('生成诊断报告失败', 'err');
+    return '';
+  } finally {
+    els.diagBtn.disabled = false;
+    els.diagBtn.textContent = '生成诊断报告';
+  }
+}
+
+async function copyDiagnosis() {
+  const txt = diagText || await generateDiagnosis(true);
+  if (!txt) return false;
+  try {
+    await navigator.clipboard.writeText(txt);
+    toast('诊断报告已复制，可直接粘贴发送给作者', 'ok');
+    return true;
+  } catch (_) {
+    const ta = document.createElement('textarea');
+    ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (__) {}
+    ta.remove();
+    toast(ok ? '诊断报告已复制' : '复制失败，请手动选中报告文本复制', ok ? 'ok' : 'err');
+    return ok;
+  }
+}
+
+async function openIssue() {
+  const txt = diagText || await generateDiagnosis(true);
+  if (!txt) return;
+  const title = encodeURIComponent('[KLEE v' + (state.settings.current || '1.13.6') + '] 问题反馈');
+  const base = 'https://github.com/jianxinli212-svg/KLEE/issues/new?labels=bug&title=' + title;
+  const bodyParam = encodeURIComponent(txt);
+  const long = base.length + bodyParam.length > 7000;
+  if (long) {
+    await copyDiagnosis();
+    toast('报告较长，已复制到剪贴板；打开页面后直接 Ctrl+V 粘贴', 'ok');
+  }
+  window.open(base + (long ? '' : '&body=' + bodyParam), '_blank');
+}
+
+function openFeedback(presetNote) {
+  if (presetNote) els.diagNote.value = presetNote;
+  diagText = '';
+  openModalSmooth(els.feedbackMask);
+  generateDiagnosis(true);
+}
+function closeFeedback() { closeModalSmooth(els.feedbackMask); }
+
+els.diagBtn.addEventListener('click', () => generateDiagnosis(false));
+els.copyDiagBtn.addEventListener('click', copyDiagnosis);
+els.issueBtn.addEventListener('click', openIssue);
+els.diagIncludeLink.addEventListener('change', () => { diagText = ''; generateDiagnosis(true); });
+els.feedbackBtn.addEventListener('click', () => openFeedback());
+els.openFeedbackFromSettingsBtn.addEventListener('click', () => { closeSettings(); openFeedback(); });
+els.feedbackClose.addEventListener('click', closeFeedback);
+els.feedbackMask.addEventListener('click', (e) => { if (e.target === els.feedbackMask) closeFeedback(); });
+
+window.addEventListener('error', (e) => {
+  const msg = (e.message || '未知错误') + ' @ ' + String(e.filename || '').split('/').pop() + ':' + (e.lineno || 0);
+  reportUiError(msg, 'js');
+  toast('检测到界面异常，已记录 · ', 'err', { label: '报告此问题', onClick: () => openFeedback('界面异常：' + msg) });
+});
+window.addEventListener('unhandledrejection', (e) => {
+  const r = e.reason;
+  const msg = 'Promise rejection: ' + ((r && r.message) || String(r));
+  reportUiError(msg, 'promise');
+  toast('检测到异步异常，已记录 · ', 'err', { label: '报告此问题', onClick: () => openFeedback('异步异常：' + msg) });
 });
 
 function openGlobalSearch() {

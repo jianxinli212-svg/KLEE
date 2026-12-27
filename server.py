@@ -11,6 +11,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import diagnose
 import engine
 import log
 import remote
@@ -477,6 +478,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"items": MGR.self_test(body.get("pwd_id") or "",
                                                          body.get("passcode") or "",
                                                          body.get("pan") or "quark")})
+            if path == "/api/diagnose":
+                report = diagnose.collect_report(
+                    MGR, body.get("note") or "",
+                    include_selftest=bool(body.get("selftest", True)),
+                    include_link=bool(body.get("include_link", False)),
+                    link=body.get("link") or "")
+                return self._json({"report": report, "issue_url": diagnose.ISSUE_URL})
+            if path == "/api/ui-error":
+                ok = diagnose.write_ui_error(body.get("message") or "",
+                                             str(body.get("source") or "js")[:20])
+                return self._json({"ok": ok})
             if path == "/api/export-links":
                 t = MGR.tasks.get(body.get("task_id") or "")
                 if not t:

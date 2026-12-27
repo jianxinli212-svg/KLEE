@@ -1426,6 +1426,7 @@ class Manager:
         self.order = []
         self.sessions = {}
         self.last_seen = time.time()
+        self.last_parse_summary = None
         self.pending = None
         self.on_quick = None   # injected by server: open UI window when needed
         self.on_notify = None  # injected by server: Windows tray notification (title, msg)
@@ -2028,6 +2029,29 @@ class Manager:
         pan, pwd_id, passcode = providers.detect_link(text)
         s = self.session_for(pwd_id, passcode, pan)
         tree, stats = providers.provider_for(pan).build_tree(pwd_id, s["stoken"])
+        # Keep a compact, non-sensitive summary for the diagnostic report; this is
+        # what catches silent data bugs (e.g. every node mtime=0) without uploading links.
+        try:
+            nodes, samples = [], []
+            def _walk(ns):
+                for n in ns:
+                    nodes.append(n)
+                    if not n.get("dir") and len(samples) < 3:
+                        samples.append({"name": n.get("name", ""),
+                                        "size": n.get("size", 0), "mtime": n.get("mtime", 0)})
+                    if n.get("children"):
+                        _walk(n["children"])
+            _walk(tree)
+            self.last_parse_summary = {
+                "pan": pan, "title": s.get("title", ""),
+                "files": stats.get("files", 0), "dirs": stats.get("dirs", 0),
+                "size": stats.get("size", 0), "truncated": stats.get("truncated", False),
+                "mtime_total": len(nodes),
+                "mtime_nonzero": sum(1 for n in nodes if int(n.get("mtime") or 0) > 0),
+                "samples": samples,
+            }
+        except Exception:
+            pass
         return {
             "pan": pan, "pwd_id": pwd_id, "passcode": passcode, "title": s["title"],
             "author": s["author"], "tree": tree, "stats": stats,

@@ -38,6 +38,9 @@
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
     </button>
     <button class="upd-badge" id="updBadge" type="button" hidden>新版本</button>
+    <button class="icon-btn" id="feedbackBtn" title="遇到问题？一键反馈" aria-label="遇到问题？一键反馈">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5z"/><path d="M9.5 9.5h5M9.5 13h3.5"/></svg>
+    </button>
     <button class="icon-btn" id="helpBtn" title="新手教程 / 使用帮助" aria-label="新手教程 / 使用帮助">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 0 1 4.85.8c0 1.7-2.45 2.1-2.45 3.5"/><path d="M12 16.8h.01"/></svg>
     </button>
@@ -116,7 +119,7 @@
           <div class="empty-tags mono">
             <span>免登录</span><span>不限大小</span><span>多直链加速</span>
           </div>
-          <div class="empty-ver mono">KLEE v1.13.5 · 蒙德炸鱼大王 制作</div>
+          <div class="empty-ver mono">KLEE v1.13.6 · 蒙德炸鱼大王 制作</div>
         </div>
         <div class="skel-wrap" id="skelWrap" hidden aria-hidden="true">
           <div class="skel-row"><i class="sk-cb"></i><i class="sk-ic"></i><i class="sk-t w70"></i><i class="sk-s"></i></div>
@@ -171,7 +174,7 @@
     <div class="stat mono" id="statDone">已下 0 B</div>
     <div class="stat-spacer"></div>
     <div class="stat mono stat-dest" id="statDest"></div>
-    <span class="stat mono stat-ver" id="statVer">v1.13.5</span>
+    <span class="stat mono stat-ver" id="statVer">v1.13.6</span>
     <span class="brand-credit">蒙德炸鱼大王 制作</span>
   </footer>
 </div>
@@ -307,7 +310,7 @@
         <div class="ext-row">
           <span class="switch-text">
             <span class="field-label">版本更新</span>
-            <span class="field-sub" id="updText">当前 v1.13.5</span>
+            <span class="field-sub" id="updText">当前 v1.13.6</span>
           </span>
           <span class="row-right">
             <button class="btn-ghost btn-sm" id="checkUpdBtn" type="button">检查更新</button>
@@ -345,6 +348,9 @@
             <span class="pair-code-ttl" id="pairCodeTtl"></span>
           </div>
         </div>
+      </div>
+      <div class="ext-row">
+        <button class="btn-ghost btn-sm" id="openFeedbackFromSettingsBtn" type="button">遇到问题？一键反馈</button>
       </div>
       <details class="adv-details">
         <summary>高级设置 · 挂机 / 限速 / 自动化</summary>
@@ -447,7 +453,7 @@
           <div id="selfTestResult" class="upd-notes" hidden></div>
         </div>
       </details>
-      <p class="hint ver-line">KLEE v1.13.5 · 蒙德炸鱼大王 制作</p>
+      <p class="hint ver-line">KLEE v1.13.6 · 蒙德炸鱼大王 制作</p>
     </div>
     <div class="modal-foot">
       <button class="btn-ghost btn-quit" id="quitBtn" type="button">退出 KLEE</button>
@@ -455,6 +461,33 @@
       <span class="foot-spacer"></span>
       <button class="btn-ghost" id="settingsCancel" type="button">取消</button>
       <button class="btn-primary" id="settingsSave" type="button">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="feedbackMask" hidden>
+  <div class="modal fb-modal" role="dialog" aria-modal="true" aria-labelledby="feedbackTitle">
+    <div class="modal-head">
+      <h2 id="feedbackTitle">问题反馈 · 一键诊断</h2>
+      <button class="icon-btn" id="feedbackClose" aria-label="关闭" type="button">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="fb-box">
+        <span class="field-sub">自动收集版本 / 系统 / DPI / 自检 / 最近解析摘要 / 最近日志，已隐藏链接、Cookie、Token、密码、邮箱与用户目录；只在本机生成，由你决定发不发</span>
+        <textarea id="diagNote" class="input" rows="2" spellcheck="false" placeholder="可选：描述一下发生了什么（例如：解析后修改日期不显示 / 下载卡住）"></textarea>
+        <label class="switch-row">
+          <span class="switch-text"><span class="field-label">附带当前分享链接（默认关）</span><span class="field-sub">仅在某个特定分享解析出错时勾选，方便复现；勾选后报告会明确标注链接未脱敏</span></span>
+          <input type="checkbox" id="diagIncludeLink" class="switch">
+        </label>
+        <div class="ext-row">
+          <button class="btn-ghost btn-sm" id="diagBtn" type="button">生成诊断报告</button>
+          <button class="btn-ghost btn-sm" id="copyDiagBtn" type="button">复制报告</button>
+          <button class="btn-ghost btn-sm" id="issueBtn" type="button">提交 GitHub Issue</button>
+        </div>
+        <pre id="diagReport" class="upd-notes" hidden></pre>
+      </div>
     </div>
   </div>
 </div>

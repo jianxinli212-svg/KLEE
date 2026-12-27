@@ -1,0 +1,43 @@
+name: 问题反馈 / Bug Report
+description: 遇到解析、下载、界面或兼容性问题，请附上「一键诊断报告」
+title: "[KLEE] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！建议先点 KLEE 顶栏「💬 反馈」生成诊断报告并**直接粘贴到下方「诊断报告」栏**，可省去手填环境信息。
+        报告默认隐藏网盘链接、Cookie、Token、密码、邮箱与用户目录；请勿粘贴未经脱敏的 Cookie 或私密链接。
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 预期行为 vs 实际行为
+      placeholder: 例如：解析夸克分享后「修改日期」列为空
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 KLEE v1.13.x
+        2. 粘贴链接并解析
+        3. 观察文件列表
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: KLEE 版本
+      placeholder: "v1.13.6（状态栏可见）"
+    validations:
+      required: false
+  - type: textarea
+    id: diagnosis
+    attributes:
+      label: 诊断报告（顶栏「💬 反馈」→ 复制报告 → 粘贴到这里）
+      render: markdown
+      placeholder: "把一键生成的诊断报告整段粘贴在此"
+    validations:
+      required: false
