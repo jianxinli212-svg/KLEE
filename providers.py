@@ -80,7 +80,7 @@ class BaseProvider:
         import threading
         import time
         from concurrent.futures import ThreadPoolExecutor
-        from engine import _is_dir
+        from engine import _is_dir, extract_mtime
 
         stats = {"dirs": 0, "files": 0, "size": 0, "truncated": False}
         lock = threading.Lock()
@@ -105,7 +105,7 @@ class BaseProvider:
                 name = it.get("file_name") or it.get("name") or "?"
                 path = (relpath + "/" + name) if relpath else name
                 is_d = _is_dir(it)
-                mtime = it.get("updated_at") or it.get("created_at") or 0
+                mtime = extract_mtime(it)
                 ft = it.get("share_fid_token") or it.get("fid_token") or ""
                 if is_d:
                     nodes.append({"fid": fid, "name": name, "dir": True, "size": 0,

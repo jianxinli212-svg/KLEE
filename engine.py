@@ -493,6 +493,28 @@ def _is_dir(it) -> bool:
     return bool(it.get("dir") or it.get("is_dir") or (it.get("file_type") == 0 and not it.get("size")))
 
 
+def extract_mtime(it) -> int:
+    """Get file modification time (ms epoch) from a Quark/UC clouddrive detail item.
+
+    The share detail API returns `l_updated_at` (original file modify/upload time, ms)
+    and `updated_at` (drive-side update; for save-as shares this is the share-save time).
+    It never returns `mtime`/`ctime`, so reading only those left every parsed node with
+    mtime=0 and the 修改日期 column blank.
+    """
+    for key in ("l_updated_at", "mtime", "updated_at", "l_created_at",
+                "created_at", "ctime", "last_update_at"):
+        v = it.get(key)
+        if v is None or v == "":
+            continue
+        try:
+            n = int(v)
+        except (TypeError, ValueError):
+            continue
+        if n > 0:
+            return n
+    return 0
+
+
 def build_tree(pwd_id: str, stoken: str, max_dirs: int = 80, max_depth: int = 6):
     """Recursively walk the share and return (tree, stats)."""
     from concurrent.futures import ThreadPoolExecutor
@@ -517,7 +539,7 @@ def build_tree(pwd_id: str, stoken: str, max_dirs: int = 80, max_depth: int = 6)
         for it in items:
             name = it.get("file_name") or "?"
             path = (relpath + "/" + name) if relpath else name
-            mtime = it.get("mtime") or it.get("ctime") or 0
+            mtime = extract_mtime(it)
             if _is_dir(it):
                 nodes.append({"fid": it["fid"], "name": name, "dir": True, "size": 0,
                               "mtime": mtime,
