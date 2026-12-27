@@ -391,14 +391,51 @@ def _getaddrinfo_v4_first(host, port, family=0, type=0, proto=0, flags=0):
 socket.getaddrinfo = _getaddrinfo_v4_first
 
 
-def http_json(url: str, method: str = "GET", body=None, timeout: int = 25, retries: int = 1):
+# ---- cancellable HTTP registry (parse cancel / task cancel must break urllib.read())
+_http_abort_lock = threading.Lock()
+_http_abort_targets = []       # list of (stop_event, resp)
+_tls = threading.local()
+
+
+def abort_http(stop_event=None):
+    """Close in-flight urllib responses bound to stop_event (or all when None)."""
+    with _http_abort_lock:
+        targets = [o for ev, o in _http_abort_targets
+                   if stop_event is None or ev is stop_event]
+    for o in targets:
+        try:
+            o.close()
+        except Exception:
+            pass
+
+
+def http_json(url: str, method: str = "GET", body=None, timeout: int = 12,
+              retries: int = 1, stop=None):
+    stop = stop or getattr(_tls, "stop", None)
     data = json.dumps(body).encode("utf-8") if body is not None else None
     last = None
     for attempt in range(retries + 1):
+        if stop is not None and stop.is_set():
+            raise QuarkError("已取消")
         req = urllib.request.Request(url, data=data, headers=API_HDRS, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resp = urllib.request.urlopen(req, timeout=timeout)
+            with _http_abort_lock:
+                if stop is not None:
+                    _http_abort_targets.append((stop, resp))
+            try:
                 return json.loads(resp.read().decode("utf-8", "replace"))
+            finally:
+                with _http_abort_lock:
+                    if stop is not None:
+                        try:
+                            _http_abort_targets.remove((stop, resp))
+                        except ValueError:
+                            pass
+                try:
+                    resp.close()
+                except Exception:
+                    pass
         except urllib.error.HTTPError as e:
             try:
                 txt = e.read().decode("utf-8", "replace")[:200]
@@ -407,8 +444,10 @@ def http_json(url: str, method: str = "GET", body=None, timeout: int = 25, retri
             raise QuarkError("HTTP %s %s" % (e.code, txt))
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             last = e
+            if stop is not None and stop.is_set():
+                raise QuarkError("已取消")
             if attempt < retries:
-                time.sleep(0.6)
+                time.sleep(0.4)
                 continue
     reason = getattr(last, "reason", None) or last
     raise QuarkError("网络请求失败：%s（请检查网络或系统代理设置）" % (reason,))
@@ -530,7 +569,7 @@ def build_tree(pwd_id: str, stoken: str, max_dirs: int = 80, max_depth: int = 6)
             if page * len(lst) >= total or not lst:
                 break
             page += 1
-            time.sleep(0.08)
+            time.sleep(0.02)
         return items
 
     def walk(pdir_fid, relpath, depth):
@@ -563,7 +602,7 @@ def build_tree(pwd_id: str, stoken: str, max_dirs: int = 80, max_depth: int = 6)
                 if len(dirs) > allowed:
                     stats["truncated"] = True
             if take:
-                with ThreadPoolExecutor(max_workers=min(6, len(take))) as ex:
+                with ThreadPoolExecutor(max_workers=min(12, len(take))) as ex:
                     futs = {ex.submit(walk, n["fid"], n["relpath"], depth + 1): n for n in take}
                     for fut, n in futs.items():
                         try:
@@ -603,6 +642,74 @@ def safe_relpath(relpath: str) -> str:
         out.append(s)
         total += len(s) + 1
     return "/".join(out)
+
+
+def preallocate(path: str, size: int):
+    """Instant sparse preallocation on NTFS.
+
+    Python's f.truncate(size) zero-fills every byte on Windows: 4 GB took 7.1s and
+    a 40 GB file could block /api/tasks for over a minute before the task appeared.
+    SetFilePointerEx + SetEndOfFile sets the logical size without allocating data.
+    """
+    if size <= 0:
+        with open(path, "wb"):
+            pass
+        return
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.windll.kernel32
+        k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                    wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                                    wintypes.HANDLE]
+        k32.CreateFileW.restype = wintypes.HANDLE
+        k32.SetFilePointerEx.argtypes = [wintypes.HANDLE, ctypes.c_longlong,
+                                         wintypes.LPVOID, wintypes.DWORD]
+        k32.SetEndOfFile.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID,
+                                        wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                        ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+        # GENERIC_WRITE | OPEN_ALWAYS | FILE_ATTRIBUTE_NORMAL
+        h = k32.CreateFileW(path, 0x40000000, 0, None, 4, 0x80, None)
+        if h and h != wintypes.HANDLE(-1).value:
+            try:
+                # FSCTL_SET_SPARSE: mark sparse BEFORE SetEndOfFile so NTFS doesn't
+                # allocate/zero-fill tens of GBs on the request thread.
+                n = wintypes.DWORD()
+                k32.DeviceIoControl(h, 0x000900C4, None, 0, None, 0, ctypes.byref(n), None)
+                if k32.SetFilePointerEx(h, size, None, 0) and k32.SetEndOfFile(h):
+                    return
+            finally:
+                k32.CloseHandle(h)
+    with open(path, "wb") as f:
+        f.truncate(size)
+
+
+def hard_close_conn(c):
+    """Close an HTTPSConnection without waiting for SSL close_notify / TLS unwrap.
+
+    Closing 500+ HTTPSConnection objects sequentially via c.close() can take 30s+
+    because ssl.SSLSocket.close() tries a graceful TLS shutdown on dead links.
+    Closing the raw socket first makes the cancel/pause path instant.
+    """
+    if c is None:
+        return
+    try:
+        s = getattr(c, "sock", None)
+        if s is not None:
+            raw = getattr(s, "_sock", None)
+            if raw is not None:
+                try:
+                    raw.close()
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    try:
+        c.close()
+    except Exception:
+        pass
 
 
 def fetch_range(url: str, start: int, end: int, holder: dict, timeout: int = 150,
@@ -697,6 +804,7 @@ class DownloadTask:
         self.inflight = 0
         self.threads = []
         self._holders = []
+        self._holders_lock = threading.Lock()
         self._save_counter = 0
         self._state_dirty = False
         self.slow_since = 0.0
@@ -812,14 +920,13 @@ class DownloadTask:
         self.slow_since = 0.0
         self._last_progress_t = time.time()
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        # preallocate target file; if its size differs from the spec, old chunks are invalid
+        # preallocate target file (sparse on NTFS); if its size differs, old chunks are invalid
         try:
             cur = os.path.getsize(self.path) if os.path.exists(self.path) else -1
         except OSError:
             cur = -1
         if cur != self.size:
-            with open(self.path, "wb") as f:
-                f.truncate(self.size)
+            preallocate(self.path, self.size)
             self.done.clear()
             self.bytes_done = 0
         else:
@@ -856,9 +963,12 @@ class DownloadTask:
     @staticmethod
     def _reap(threads):
         me = threading.current_thread()
+        # 576 workers/task: a per-thread 3s timeout would wait up to 28 minutes.
+        # Use one shared deadline so join never exceeds ~2s in total.
+        deadline = time.monotonic() + 2.0
         for t in threads:
             if t is not me:
-                t.join(timeout=3.0)
+                t.join(timeout=max(0.0, deadline - time.monotonic()))
 
     def _accumulate_time(self):
         if self.run_since:
@@ -900,9 +1010,11 @@ class DownloadTask:
 
     def _cancel_cleanup(self, threads):
         me = threading.current_thread()
+        # Shared deadline: joining 576 threads sequentially with 3s each could take ~29 min.
+        deadline = time.monotonic() + 2.0
         for t in threads:
             if t is not me:
-                t.join(timeout=3.0)
+                t.join(timeout=max(0.0, deadline - time.monotonic()))
         for p in (self.path, self.state_path):
             try:
                 if os.path.exists(p):
@@ -1162,13 +1274,30 @@ class DownloadTask:
         return True, ""
 
     def _close_conns(self):
-        for h in list(self._holders):
-            c = h.get("conn")
-            if c is not None:
-                try:
-                    c.close()
-                except Exception:
-                    pass
+        with self._holders_lock:
+            conns = [h.get("conn") for h in self._holders]
+        # Also abort in-flight urllib requests (token/detail/sign) bound to this task.
+        abort_http(self.stop_flag)
+        conns = [c for c in conns if c is not None]
+        if not conns:
+            return
+        # Closing 576 HTTPSConnections takes ~68s sequentially on Windows (~0.12s each).
+        # Fan out to daemon batches so cancel/pause returns in ~1-2s.
+        n = min(64, len(conns))
+        batches = [conns[i::n] for i in range(n)]
+        done = threading.Event()
+        state = [n]
+        def _batch(bs):
+            try:
+                for c in bs:
+                    hard_close_conn(c)
+            finally:
+                state[0] -= 1
+                if state[0] == 0:
+                    done.set()
+        for bs in batches:
+            threading.Thread(target=_batch, args=(bs,), daemon=True).start()
+        done.wait(1.0)
 
     # ---- signing (provider-dispatched)
     def _provider(self):
@@ -1180,6 +1309,7 @@ class DownloadTask:
 
     def _refresh_session(self):
         """Re-token and re-fetch the per-file share_fid_token (both are session-bound)."""
+        _tls.stop = self.stop_flag
         try:
             p = self._provider()
             info = p.token(self.pwd_id, self.passcode)
@@ -1193,6 +1323,7 @@ class DownloadTask:
             return False
 
     def _sign_one(self):
+        _tls.stop = self.stop_flag
         p = self._provider()
         if not self.stoken:
             if not self._refresh_session():
@@ -1274,7 +1405,8 @@ class DownloadTask:
             q = self.q
         slot_idx = wid % self.n_slots
         holder = {"conn": None, "url": None}
-        self._holders.append(holder)
+        with self._holders_lock:
+            self._holders.append(holder)
         fd = None
         try:
             while not stop.is_set():
@@ -1365,10 +1497,11 @@ class DownloadTask:
                     holder["conn"].close()
                 except Exception:
                     pass
-            try:
-                self._holders.remove(holder)
-            except ValueError:
-                pass
+            with self._holders_lock:
+                try:
+                    self._holders.remove(holder)
+                except ValueError:
+                    pass
             if fd is not None:
                 try:
                     os.close(fd)
@@ -1425,6 +1558,8 @@ class Manager:
         self.tasks = {}
         self.order = []
         self.sessions = {}
+        self._parse_events = {}
+        self._parse_lock = threading.Lock()
         self.last_seen = time.time()
         self.last_parse_summary = None
         self.pending = None
@@ -2025,10 +2160,31 @@ class Manager:
         self.sessions[key] = s
         return s
 
+    def cancel_parse(self, text: str = ""):
+        with self._parse_lock:
+            items = [(k, ev) for k, ev in self._parse_events.items()
+                     if not text or k == text]
+        for _, ev in items:
+            ev.set()
+        abort_http()
+        return len(items)
+
     def parse_share(self, text: str):
         pan, pwd_id, passcode = providers.detect_link(text)
-        s = self.session_for(pwd_id, passcode, pan)
-        tree, stats = providers.provider_for(pan).build_tree(pwd_id, s["stoken"])
+        ev = threading.Event()
+        prev_stop = getattr(_tls, "stop", None)
+        _tls.stop = ev
+        with self._parse_lock:
+            self._parse_events[text] = ev
+        try:
+            s = self.session_for(pwd_id, passcode, pan)
+            tree, stats = providers.provider_for(pan).build_tree(pwd_id, s["stoken"])
+        finally:
+            with self._parse_lock:
+                self._parse_events.pop(text, None)
+            _tls.stop = prev_stop
+        if ev.is_set():
+            raise QuarkError("已取消解析")
         # Keep a compact, non-sensitive summary for the diagnostic report; this is
         # what catches silent data bugs (e.g. every node mtime=0) without uploading links.
         try:
@@ -2054,14 +2210,17 @@ class Manager:
             pass
         return {
             "pan": pan, "pwd_id": pwd_id, "passcode": passcode, "title": s["title"],
-            "author": s["author"], "tree": tree, "stats": stats,
+            "author": s["author"], "stoken": s["stoken"], "tree": tree, "stats": stats,
         }
 
     # ---- task creation
     def create_tasks(self, pwd_id: str, passcode: str, items: list, dest_dir: str = "",
-                     allow_dup: bool = False, pan: str = providers.PAN_QUARK):
+                     allow_dup: bool = False, pan: str = providers.PAN_QUARK,
+                     stoken: str = ""):
         s = self.session_for(pwd_id, passcode or "", pan)
-        stoken = s["stoken"]
+        # If the browser just parsed with this stoken, reuse it so fid_tokens stay valid
+        # and we never need a blocking fresh_token() round-trip.
+        stoken = stoken or s["stoken"]
         prov = providers.provider_for(pan)
         dest = (dest_dir or "").strip() or self.settings["dest_dir"]
         token_cache = {}
@@ -2082,7 +2241,7 @@ class Manager:
                         if page * len(lst) >= total or not lst:
                             break
                         page += 1
-                        time.sleep(0.05)
+                        time.sleep(0.02)
                 except Exception:
                     pass
                 token_cache[pdir_fid] = m
@@ -2092,7 +2251,9 @@ class Manager:
         for it in items:
             try:
                 pdir_fid = it.get("pdir_fid") or ""
-                fid_token = fresh_token(pdir_fid, it["fid"]) or (it.get("fid_token") or "")
+                fid_token = it.get("fid_token") or ""
+                if not fid_token and pdir_fid:
+                    fid_token = fresh_token(pdir_fid, it["fid"]) or ""
                 spec = {
                     "id": uuid.uuid4().hex[:10],
                     "pan": pan, "pwd_id": pwd_id, "passcode": passcode or "", "stoken": stoken,

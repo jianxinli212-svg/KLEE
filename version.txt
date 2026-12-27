@@ -14,12 +14,12 @@ VSVersionInfo(
       StringTable('080404b0', [
         StringStruct('CompanyName', '蒙德炸鱼大王'),
         StringStruct('FileDescription', 'KLEE 夸克分享下载加速器'),
-        StringStruct('FileVersion', '1.13.8.0'),
+        StringStruct('FileVersion', '1.13.9.0'),
         StringStruct('InternalName', 'KLEE'),
         StringStruct('LegalCopyright', '© 2026 蒙德炸鱼大王'),
         StringStruct('OriginalFilename', 'KLEE.exe'),
         StringStruct('ProductName', 'KLEE'),
-        StringStruct('ProductVersion', '1.13.8.0')
+        StringStruct('ProductVersion', '1.13.9.0')
       ])
     ]),
     VarFileInfo([VarStruct('Translation', [2052, 1200])])

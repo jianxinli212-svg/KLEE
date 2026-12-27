@@ -405,11 +405,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/parse":
                 res = MGR.parse_share(body.get("text") or "")
                 return self._json(res)
+            if path == "/api/parse/cancel":
+                n = MGR.cancel_parse(body.get("text") or "")
+                return self._json({"ok": True, "canceled": n})
             if path == "/api/tasks":
                 items = body.get("items") or []
                 ids = MGR.create_tasks(body.get("pwd_id") or "", body.get("passcode") or "",
                                        items, body.get("dest_dir") or "",
-                                       pan=body.get("pan") or "quark")
+                                       pan=body.get("pan") or "quark",
+                                       stoken=body.get("stoken") or "")
                 res = {"created": ids}
                 try:
                     total = sum(int(x.get("size") or 0) for x in items)

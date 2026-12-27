@@ -204,7 +204,7 @@ class UCProvider(BaseProvider):
                 h["x-csrf-token"] = m.group(1)
         return h
 
-    def _json(self, url, method="GET", body=None, cookie="", timeout=25):
+    def _json(self, url, method="GET", body=None, cookie="", timeout=12):
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(url, data=data, headers=self._headers(cookie), method=method)
         try:

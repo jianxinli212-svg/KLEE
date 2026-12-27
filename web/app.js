@@ -241,11 +241,24 @@ function removeShare(i) {
 }
 
 async function doParse() {
+  if (state.parseCancel) { state.parseCancel(); return; }
   const text = els.linkInput.value.trim();
   if (!text) { els.linkInput.focus(); return; }
   const segs = extractShareSegments(text);
   if (!segs.length) return;
-  els.parseBtn.disabled = true;
+  let aborted = false;
+  state.parseCancel = () => {
+    aborted = true;
+    try { state.parseCtl && state.parseCtl.abort(); } catch (_) {}
+    try {
+      fetch('/api/parse/cancel', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: segs[0] }),
+      });
+    } catch (_) {}
+  };
+  els.parseBtn.disabled = false;
+  els.parseBtn.textContent = '取消解析';
   showParseSkeleton(true);
   let okN = 0;
   const errs = [];
@@ -258,6 +271,7 @@ async function doParse() {
       els.parseBtn.textContent = baseTxt + ' ' + Math.floor((Date.now() - t0) / 1000) + 's';
     }, 1000);
     const ctl = new AbortController();
+    state.parseCtl = ctl;
     const timer = setTimeout(() => ctl.abort(), 120000);
     try {
       const r = await fetch('/api/parse', {
@@ -281,9 +295,12 @@ async function doParse() {
       okN++;
     } catch (e) {
       clearTimeout(timer); clearInterval(tick);
-      errs.push(e.name === 'AbortError' ? '解析超时（120 秒），请检查网络后重试' : (e.message || '解析失败'));
+      errs.push(aborted ? '已取消解析' :
+        (e.name === 'AbortError' ? '解析超时（120 秒），请检查网络后重试' : (e.message || '解析失败')));
     }
   }
+  state.parseCancel = null;
+  state.parseCtl = null;
   els.parseBtn.disabled = false;
   els.parseBtn.textContent = '解析';
   showParseSkeleton(false);
@@ -627,7 +644,8 @@ els.downloadBtn.addEventListener('click', async () => {
     const r = await fetch('/api/tasks', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pan: state.parsed.pan || 'quark', pwd_id: state.parsed.pwd_id,
-                             passcode: state.parsed.passcode, items, dest_dir: destDir }),
+                             passcode: state.parsed.passcode, stoken: state.parsed.stoken || '',
+                             items, dest_dir: destDir }),
     });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || '创建任务失败');
@@ -1161,7 +1179,7 @@ function renderUpdateStatus(s) {
   els.updBarFill.style.width = Math.round((s.progress || 0) * 100) + '%';
   els.updNotes.hidden = !(s.available && s.notes);
   if (s.available && s.notes) els.updNotes.textContent = s.notes;
-  const cur = 'v' + (s.current || '1.13.8');
+  const cur = 'v' + (s.current || '1.13.9');
   // keep every on-screen version label in sync with the running exe
   const verEl = $('statVer');
   if (verEl) verEl.textContent = cur;
