@@ -96,6 +96,7 @@ DEFAULT_SETTINGS = {
     # v1.13.4: personality & fun
     "theme": "klee",          # klee | raiden | nahida | zhongli | furina
     "klee_easter": True,      # tapping the Klee icon plays a random quote
+    "notify_batch": True,     # coalesce bursts of small-file completions into one popup/sound
 }
 
 def _play_done_sound() -> bool:
@@ -118,6 +119,7 @@ AUTO_RETRY_DELAY = 15        # seconds between auto retries
 STALL_TIMEOUT = 90           # no-progress seconds while downloading -> error
 KEEPALIVE_SEC = 180          # re-sign idle live slots before auth_key expires
 SLOT_TTL_SEC = 900           # refresh a slot whose signed URL is older than this
+DONE_NOTIFY_MERGE_SEC = 1.2  # merge completions inside this window into one popup/sound
 LOW_SPEED_MB = 6             # used together with stall check
 COOLDOWN_SEC = 12            # global backoff when the CDN rejects many requests
 
@@ -1560,6 +1562,10 @@ class Manager:
         self.sessions = {}
         self._parse_events = {}
         self._parse_lock = threading.Lock()
+        self._done_batch = []
+        self._done_batch_lock = threading.Lock()
+        self._done_batch_timer = None
+        self.paused_all = False
         self.last_seen = time.time()
         self.last_parse_summary = None
         self.pending = None
@@ -2260,7 +2266,7 @@ class Manager:
                     "fid": it["fid"], "fid_token": fid_token, "pdir_fid": pdir_fid,
                     "name": it["name"], "relpath": it.get("relpath") or it["name"],
                     "size": int(it["size"]), "dest_dir": dest,
-                    "status": "queued",
+                    "status": "paused" if self.paused_all else "queued",
                 }
                 # duplicate guard: same fid already active
                 dup = False
@@ -2326,6 +2332,8 @@ class Manager:
         return sum(1 for t in self.tasks.values() if t.status in ("downloading", "signing"))
 
     def schedule(self):
+        if self.paused_all:
+            return
         if time.time() < self._cooldown_until:
             return
         with self._lock:
@@ -2344,7 +2352,31 @@ class Manager:
                     if t.status in ("downloading", "signing"):
                         active += 1
 
-    def on_task_finished(self, task):
+    def _queue_done_notify(self, name, path):
+        """Coalesce a burst of small-file completions into one popup + one sound."""
+        if not (self.settings.get("notify_done", True) and self.on_notify):
+            return
+        self.last_notify_path = path
+        if not self.settings.get("notify_batch", True):
+            self._flush_done_notify([name])
+            return
+        with self._done_batch_lock:
+            self._done_batch.append(name or "")
+            if self._done_batch_timer and self._done_batch_timer.is_alive():
+                return
+            t = threading.Timer(DONE_NOTIFY_MERGE_SEC, self._flush_done_notify)
+            t.daemon = True
+            self._done_batch_timer = t
+            t.start()
+
+    def _flush_done_notify(self, names=None):
+        if names is None:
+            with self._done_batch_lock:
+                names = list(self._done_batch)
+                self._done_batch.clear()
+                self._done_batch_timer = None
+        if not names:
+            return
         if self.settings.get("sound_on_done", True):
             if not _play_done_sound():
                 try:
@@ -2352,14 +2384,15 @@ class Manager:
                     winsound.PlaySound("SystemAsterisk", winsound.SND_ALIAS | winsound.SND_ASYNC)
                 except Exception:
                     pass
+        try:
+            self.on_notify(names[-1], len(names))
+        except Exception:
+            pass
+
+    def on_task_finished(self, task):
         self._record_history(task)
         self._send_webhook("done", task)
-        if self.settings.get("notify_done", True) and self.on_notify:
-            try:
-                self.last_notify_path = task.path
-                self.on_notify(task.name)   # server: Klee popup (fallback: tray balloon)
-            except Exception:
-                pass
+        self._queue_done_notify(task.name, task.path)
         self.save_tasks()
         self.schedule()
         self._check_after_all()
@@ -2515,6 +2548,56 @@ class Manager:
         self.save_tasks()
         return removed
 
+    def pause_all(self):
+        """Global pause: gate the scheduler so no queued/error task restarts on its own."""
+        self.paused_all = True
+        n = 0
+        with self._lock:
+            for t in list(self.tasks.values()):
+                if t.status in ("downloading", "signing", "queued", "error"):
+                    if t.status == "error":
+                        t.status = "paused"
+                    else:
+                        t.pause()
+                    n += 1
+        self.save_tasks()
+        log.event("queue", "pause_all: global gate on, paused %d tasks" % n)
+        return n
+
+    def resume_all(self):
+        self.paused_all = False
+        n = 0
+        with self._lock:
+            for t in list(self.tasks.values()):
+                if t.status in ("paused", "error"):
+                    t.status = "queued"
+                    n += 1
+        self.save_tasks()
+        self.schedule()
+        log.event("queue", "resume_all: global gate off, resumed %d tasks" % n)
+        return n
+
+    def batch_delete(self, ids=None, scope="selected"):
+        """Cancel active downloads (deleting partial files) and remove tasks from the queue."""
+        with self._lock:
+            if scope == "all":
+                targets = list(self.tasks.values())
+            elif scope == "done":
+                targets = [t for t in self.tasks.values()
+                           if t.status in ("done", "canceled", "error")]
+            else:
+                wanted = set(ids or [])
+                targets = [t for t in self.tasks.values() if t.id in wanted]
+        n = 0
+        for t in targets:
+            ok, _ = self.task_action(t.id, "cancel")
+            if ok:
+                n += 1
+        self.save_tasks()
+        self.schedule()
+        log.event("queue", "batch_delete scope=%s removed=%d" % (scope, n))
+        return n
+
     # ---- speed ticker
     def _ticker(self):
         while True:
@@ -2579,8 +2662,8 @@ class Manager:
                     t.speed = 0.0
                 elif t.status in ("paused", "done", "error"):
                     t.speed = 0.0
-                # auto retry errored tasks (bounded, staggered)
-                if t.status == "error" and self.settings.get("auto_retry", True):
+                # auto retry errored tasks (bounded, staggered); never while global pause is on
+                if not self.paused_all and t.status == "error" and self.settings.get("auto_retry", True):
                     if t.auto_retry_n < AUTO_RETRY_MAX and t.error_at and \
                             (now - t.error_at) >= AUTO_RETRY_DELAY:
                         t.auto_retry_n += 1
@@ -2648,6 +2731,7 @@ class Manager:
                 "dest_dir": self.settings["dest_dir"],
             },
             "settings": dict(self.settings),
+            "paused_all": bool(self.paused_all),
             "pending": pending,
             "power": ({"action": self._power_action, "left": max(0, int(self._power_at - time.time()))}
                       if self._power_at else None),

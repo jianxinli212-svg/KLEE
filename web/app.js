@@ -23,6 +23,8 @@ const els = {
   setBrowse: $('setBrowse'), setAsk: $('setAsk'), quitBtn: $('quitBtn'),
   setClip: $('setClip'), setSound: $('setSound'), setAfterAll: $('setAfterAll'),
   clearDoneBtn: $('clearDoneBtn'), installExtBtn: $('installExtBtn'),
+  pauseAllBtn: $('pauseAllBtn'), resumeAllBtn: $('resumeAllBtn'),
+  selectAllBtn: $('selectAllBtn'), batchDelBtn: $('batchDelBtn'),
   powerBar: $('powerBar'), powerText: $('powerText'), powerCancel: $('powerCancel'),
   extMask: $('extMask'), extClose: $('extClose'), extDone: $('extDone'),
   extState: $('extState'), extPath: $('extPath'), extCopy: $('extCopy'), extReopen: $('extReopen'),
@@ -90,6 +92,8 @@ const state = {
   crumbs: [],               // current directory path: array of {fid, name, children}
   filter: { q: '', kind: 'all' },
   taskEls: new Map(),
+  selectedTasks: new Set(),
+  pausedAll: false,
   prevDone: null,
   settings: {},
   shares: [],               // parsed shares (batch): [{pwd_id, passcode, title, tree, stats, sel:Set}]
@@ -687,6 +691,7 @@ function createTaskEl(t) {
   el.dataset.id = t.id;
   el.innerHTML =
     '<div class="task-top">' +
+      '<label class="task-sel" title="勾选用于批量删除"><input type="checkbox" class="task-chk"></label>' +
       '<div class="task-name"></div>' +
       '<div class="task-status"><span class="dot"></span><span class="st-text"></span></div>' +
       '<div class="task-size mono">' + fmtSize(t.size) + '</div>' +
@@ -705,6 +710,8 @@ function createTaskEl(t) {
 function updateTaskEl(el, t) {
   const prevSt = el.dataset.status;
   if (prevSt !== t.status) el.dataset.status = t.status;
+  const chk = el.querySelector('.task-chk');
+  if (chk) chk.checked = state.selectedTasks.has(t.id);
   if (t.status === 'done' && prevSt && prevSt !== 'done') {
     el.classList.remove('done-flash'); void el.offsetWidth; el.classList.add('done-flash');
   }
@@ -794,6 +801,20 @@ function renderPower(power) {
     : '全部下载完成，' + power.left + ' 秒后自动睡眠';
 }
 
+function syncTaskSelection() {
+  const tasks = (state.lastSnap && state.lastSnap.tasks) || [];
+  const ids = new Set(tasks.map((t) => t.id));
+  for (const id of Array.from(state.selectedTasks)) if (!ids.has(id)) state.selectedTasks.delete(id);
+  for (const [id, el] of state.taskEls) {
+    const chk = el.querySelector('.task-chk');
+    if (chk) chk.checked = state.selectedTasks.has(id);
+  }
+  els.selectAllBtn.textContent =
+    tasks.length && state.selectedTasks.size === tasks.length ? '取消全选' : '全选';
+  els.batchDelBtn.hidden = state.selectedTasks.size === 0;
+  els.batchDelBtn.textContent = '批量删除 (' + state.selectedTasks.size + ')';
+}
+
 function renderTasks(snap) {
   const tasks = snap.tasks || [];
   const had = state.prevDone !== null;
@@ -825,8 +846,12 @@ function renderTasks(snap) {
   for (const pair of Array.from(state.taskEls)) {
     if (!seen.has(pair[0])) { pair[1].remove(); state.taskEls.delete(pair[0]); }
   }
+  syncTaskSelection();
   els.queueMeta.textContent = tasks.length ? tasks.length + ' 项 · ' + snap.stats.active + ' 活动' : '—';
   els.clearDoneBtn.hidden = !tasks.some((t) => t.status === 'done');
+  state.pausedAll = !!snap.paused_all;
+  els.pauseAllBtn.textContent = state.pausedAll ? '已全部暂停' : '全部暂停';
+  els.pauseAllBtn.classList.toggle('on', state.pausedAll);
   renderPower(snap.power);
   updateStats(snap.stats);
 }
@@ -1179,7 +1204,7 @@ function renderUpdateStatus(s) {
   els.updBarFill.style.width = Math.round((s.progress || 0) * 100) + '%';
   els.updNotes.hidden = !(s.available && s.notes);
   if (s.available && s.notes) els.updNotes.textContent = s.notes;
-  const cur = 'v' + (s.current || '1.13.9');
+  const cur = 'v' + (s.current || '1.14.0');
   // keep every on-screen version label in sync with the running exe
   const verEl = $('statVer');
   if (verEl) verEl.textContent = cur;
@@ -1422,6 +1447,55 @@ els.histClear.addEventListener('click', async () => {
 
 els.clearDoneBtn.addEventListener('click', async () => {
   try { await fetch('/api/tasks/clear-done', { method: 'POST' }); } catch (_) {}
+  poll();
+});
+
+els.taskList.addEventListener('change', (e) => {
+  const chk = e.target.closest('.task-chk');
+  if (!chk) return;
+  const el = chk.closest('.task');
+  if (!el) return;
+  if (chk.checked) state.selectedTasks.add(el.dataset.id);
+  else state.selectedTasks.delete(el.dataset.id);
+  syncTaskSelection();
+});
+
+els.pauseAllBtn.addEventListener('click', async () => {
+  try {
+    await fetch('/api/pause-all', { method: 'POST' });
+    toast('已全部暂停，队列不会再自动启动', 'ok');
+  } catch (_) {}
+  poll();
+});
+
+els.resumeAllBtn.addEventListener('click', async () => {
+  try {
+    await fetch('/api/resume-all', { method: 'POST' });
+    toast('已全部开始', 'ok');
+  } catch (_) {}
+  poll();
+});
+
+els.selectAllBtn.addEventListener('click', () => {
+  const all = Array.from(state.taskEls.keys());
+  if (state.selectedTasks.size === all.length && all.length) state.selectedTasks.clear();
+  else state.selectedTasks = new Set(all);
+  syncTaskSelection();
+});
+
+els.batchDelBtn.addEventListener('click', async () => {
+  const ids = Array.from(state.selectedTasks);
+  if (!ids.length) return;
+  if (ids.length > 3 && !confirm('确定要删除选中的 ' + ids.length + ' 个任务吗？正在下载的文件会一并取消并删除半截文件。')) return;
+  try {
+    const r = await fetch('/api/tasks/batch-delete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    });
+    const j = await r.json();
+    toast('已删除 ' + (j.removed || 0) + ' 个任务', 'ok');
+  } catch (_) {}
+  state.selectedTasks.clear();
   poll();
 });
 

@@ -376,8 +376,13 @@ def _render_done_popup(hwnd):
 
         tx = 196
         tw = W - 12 - 14 - tx
-        text("锵锵——下载完成！", tx, 33, tw + 8, 32, 19, 1, 0xFFD9502A)
-        text(_tray.get("popup_name") or "", tx, 73, tw, 24, 12.5, 0, 0xFF4A3A31, True)
+        cnt = int(_tray.get("popup_count") or 1)
+        if cnt > 1:
+            text("锵锵——已完成 %d 个文件！" % cnt, tx, 33, tw + 8, 32, 17, 1, 0xFFD9502A)
+            text("最后完成：" + (_tray.get("popup_name") or ""), tx, 73, tw, 24, 12, 0, 0xFF4A3A31, True)
+        else:
+            text("锵锵——下载完成！", tx, 33, tw + 8, 32, 19, 1, 0xFFD9502A)
+            text(_tray.get("popup_name") or "", tx, 73, tw, 24, 12.5, 0, 0xFF4A3A31, True)
         text("点这里打开所在文件夹", tx, 112, tw, 20, 10.5, 0, 0xFF9B8B7E)
         G.GdipDeleteGraphics(graphics)
 
@@ -405,7 +410,7 @@ def _render_done_popup(hwnd):
         u.ReleaseDC(None, hdc)
 
 
-def done_popup(name):
+def done_popup(name, count=1):
     """Show the Klee card popup at the desktop bottom-right.
     Returns False when the popup is unavailable (caller falls back to balloon)."""
     h = _tray.get("popup")
@@ -413,6 +418,7 @@ def done_popup(name):
     if not h or not u.IsWindow(h) or not img or not os.path.isfile(img):
         return False
     _tray["popup_name"] = name or ""
+    _tray["popup_count"] = max(1, int(count or 1))
     try:
         return bool(u.PostMessageW(h, WM_APP_DONE, None, None))
     except Exception:
@@ -608,15 +614,57 @@ def _work_area(hwnd):
     return None
 
 
+def _content_offset(hwnd):
+    """Find where Chromium's web content actually begins inside the app window.
+
+    Win10/Win11 (and 100%/125% DPI) reserve a different self-drawn caption height.
+    Hardcoding CAPTION_H=30 clipped too low on Win11, leaving a transparent,
+    click-through strip at the top of the KLEE window. The render-widget child
+    HWND gives the exact content origin on every OS/DPI/Edge version.
+    Returns (left, top, width, height) in window-relative pixels, or None.
+    """
+    try:
+        wr = wintypes.RECT()
+        u.GetWindowRect(hwnd, ctypes.byref(wr))
+        found = []
+
+        def cb(ch, _):
+            buf = ctypes.create_unicode_buffer(128)
+            u.GetClassNameW(ch, buf, 128)
+            if buf.value == "Chrome_RenderWidgetHostHWND":
+                cr = wintypes.RECT()
+                if u.GetWindowRect(ch, ctypes.byref(cr)):
+                    found.append(cr)
+            return True
+
+        cb_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        keep = cb_type(cb)
+        u.EnumChildWindows(hwnd, keep, 0)
+        if found:
+            cr = found[0]
+            l, t = cr.left - wr.left, cr.top - wr.top
+            w, h = cr.right - cr.left, cr.bottom - cr.top
+            if 0 <= l <= 40 and 0 <= t <= 120 and w >= 400 and h >= 300:
+                return l, t, w, h
+    except Exception:
+        pass
+    return None
+
+
 def _apply_region(hwnd):
-    """Clip to the client area below Chromium's self-drawn caption, with rounded corners."""
+    """Clip to Chromium's real content surface, with rounded corners."""
     try:
         r, c, l, t = _metrics(hwnd)
         if c.right < 120 or c.bottom < 120:
             return False
+        co = _content_offset(hwnd)
+        if co:
+            l, t, cw, ch = co
+        else:
+            cw, ch = c.right, c.bottom - _cap(hwnd)
+            t = t + _cap(hwnd)
         diam = 0 if _state.get("maxed") == hwnd else int(round(CORNER_DIAM * _dpi_scale(hwnd)))
-        region = g.CreateRoundRectRgn(l, t + _cap(hwnd), l + c.right, t + c.bottom,
-                                      diam, diam)
+        region = g.CreateRoundRectRgn(l, t, l + cw, t + ch, diam, diam)
         if not region:
             return False
         if not u.SetWindowRgn(hwnd, region, True):
@@ -641,7 +689,8 @@ def _adopt(hwnd):
     one caption height), then apply the clipped region.
     Returns True if the remembered state was maximized."""
     r, c, l, t = _metrics(hwnd)
-    cap = _cap(hwnd)
+    co = _content_offset(hwnd)
+    cap = co[1] if co else _cap(hwnd)
     saved = _load_win_state()
     rect = None
     if saved and isinstance(saved.get("rect"), (list, tuple)) and len(saved["rect"]) == 4:
@@ -750,7 +799,8 @@ def win_toggle_max():
     u.SetForegroundWindow(hwnd)
     with _lock:
         r, c, l, t = _metrics(hwnd)
-        cap = _cap(hwnd)
+        co = _content_offset(hwnd)
+        cap = co[1] if co else _cap(hwnd)
         _log("toggle_max enter maxed=%s rect=%s" % (_state.get("maxed") == hwnd, (r.left, r.top, r.right - r.left, r.bottom - r.top)))
         if _state.get("maxed") == hwnd:
             x, y, w, h = _state.get("restore") or (r.left, r.top, r.right - r.left, r.bottom - r.top)

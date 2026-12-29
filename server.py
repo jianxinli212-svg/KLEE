@@ -505,20 +505,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True,
                                    "text": t.export_links(body.get("format") or "aria2")})
             if path == "/api/pause-all":
-                n = 0
-                for t in list(MGR.tasks.values()):
-                    if t.status in ("downloading", "signing", "queued"):
-                        t.pause()
-                        n += 1
-                return self._json({"ok": True, "paused": n})
+                n = MGR.pause_all()
+                return self._json({"ok": True, "paused": n, "paused_all": True})
             if path == "/api/resume-all":
-                n = 0
-                for t in list(MGR.tasks.values()):
-                    if t.status in ("paused", "error"):
-                        t.resume()
-                        n += 1
-                MGR.schedule()
-                return self._json({"ok": True, "resumed": n})
+                n = MGR.resume_all()
+                return self._json({"ok": True, "resumed": n, "paused_all": False})
+            if path == "/api/tasks/batch-delete":
+                n = MGR.batch_delete(body.get("ids") or [], body.get("scope") or "selected")
+                return self._json({"ok": True, "removed": n})
             if path == "/api/pick-folder":
                 p = winutil.pick_folder("选择下载目录", body.get("initial") or MGR.settings["dest_dir"])
                 return self._json({"path": p})
@@ -669,10 +663,15 @@ def make_server(port: int):
     remote.set_manager(MGR)
     log.event("server", "listening on 127.0.0.1:%d" % port)
     MGR.on_quick = lambda: open_window("http://127.0.0.1:%d/?quick=1" % port)
-    def _notify_done(name):
+    def _notify_done(name, count=1):
         """Completion prompt: Klee card popup at the desktop's bottom-right;
         fall back to the tray balloon toast if the popup isn't available."""
-        if winframe.done_popup(name):
+        if count > 1:
+            if winframe.done_popup(name, count=count):
+                return True
+            return winframe.tray_notify("KLEE · 批量下载完成",
+                                        "锵锵——已完成 %d 个文件！点击打开所在文件夹" % count)
+        if winframe.done_popup(name, count=1):
             return True
         return winframe.tray_notify("KLEE · 下载完成",
                                     "锵锵——%s 下载完成！点击打开所在文件夹" % (name or ""))

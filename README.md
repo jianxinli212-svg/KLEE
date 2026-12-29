@@ -5,7 +5,7 @@
 **粘贴分享链接 → 勾选文件 → 多直链并行下载** ⚡
 免登录 · 免解析站 · 不限文件大小 · 单文件 exe 免安装 · 全免费
 
-![KLEE](https://img.shields.io/badge/version-v1.13.9-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
+![KLEE](https://img.shields.io/badge/version-v1.14.0-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
 
 > 「锵锵——下载完成！」 🎀 可莉陪你把每一份分享稳稳下完 ~
 
@@ -234,6 +234,12 @@
 | `.github/workflows/release.yml` | push 标签自动构建发布的 CI |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png / **tutorial.mp4 内置演示视频**） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.14.0 更新（批量操作 + 完成合并 + Win11 标题栏修复）
+
+- **队列批量操作**：顶栏新增「全部暂停 / 全部开始 / 全选 / 批量删除」，每个任务卡增加勾选框；「全部暂停」加全局调度闸门，暂停后不会再自动启动队列里其他任务，可放心一次性删除整个项目
+- **批量完成合并提示**：1.2 秒内连续完成的小文件合并为一次可莉弹窗 + 一次语音（如「已完成 37 个文件」），不再几百个弹窗刷屏；设置里可关（notify_batch）
+- **Win11 顶部空白穿透修复**：窗口圆角区域改为按 Chromium 渲染控件实际位置动态计算，去掉 Win11/125% DPI 下顶部可点穿桌面的透明条
 
 ## v1.13.9 更新（大文件解析与取消提速）
 

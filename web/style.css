@@ -565,6 +565,10 @@ textarea.input { height: auto; min-height: 50px; padding: 8px 10px; resize: vert
 .btn-ghost:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .text-btn { background: none; border: none; padding: 0; font-size: 12px; color: var(--text-2); transition: color .12s; }
 .text-btn:hover { color: var(--accent); }
+.text-btn.on { color: var(--accent); font-weight: 600; }
+.queue-pane .pane-head-right { gap: 9px; flex-wrap: wrap; justify-content: flex-end; }
+.task-sel { display: inline-flex; align-items: center; cursor: pointer; flex: none; }
+.task-sel input { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
 
 /* ---------- close dialog (退出 / 隐藏到托盘) ---------- */
 .modal.modal-sm { width: 432px; }

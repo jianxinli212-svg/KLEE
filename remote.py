@@ -482,21 +482,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True})
 
         if path == "/api/pause-all":
-            n = 0
-            for t in list(mgr.tasks.values()):
-                if t.status in ("downloading", "signing", "queued"):
-                    t.pause()
-                    n += 1
-            return self._json({"ok": True, "paused": n})
+            n = mgr.pause_all()
+            return self._json({"ok": True, "paused": n, "paused_all": True})
 
         if path == "/api/resume-all":
-            n = 0
-            for t in list(mgr.tasks.values()):
-                if t.status in ("paused", "error"):
-                    t.resume()
-                    n += 1
-            mgr.schedule()
-            return self._json({"ok": True, "resumed": n})
+            n = mgr.resume_all()
+            return self._json({"ok": True, "resumed": n, "paused_all": False})
 
         if path == "/api/history/clear":
             mgr.history_clear()
