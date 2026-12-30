@@ -550,7 +550,8 @@ CAPTION_H = 30          # Chromium custom-frame caption height @96dpi
 CORNER_DIAM = 32        # rounded corner diameter (px, DPI-scaled at apply time)
 _lock = threading.RLock()
 _state = {"hwnd": None, "adopted": None, "maxed": None, "restore": None,
-          "dragging": False, "region_bias": 0, "top_misses": 0}
+          "dragging": False, "region_bias": 0, "top_misses": 0,
+          "vis_origin": None, "external_moves": 0}
 _DEBUG = bool(os.environ.get("KLEE_WINLOG"))
 
 
@@ -753,14 +754,35 @@ def _top_hit_ok(hwnd):
 def verify_and_heal(hwnd):
     """Runtime self-check for click-through strips (Win10/Win11/DWM variants).
 
-    If the top edge of the visible page repeatedly fails WindowFromPoint while
-    KLEE is the foreground window, nudge the window region upward in 2px steps
-    (max 20px) until the top edge belongs to us again.  On systems that already
-    align correctly this is a no-op.
+    1) If Edge/Windows moved the raw HWND after our initial lift (Edge restoring
+       its own remembered bounds at y=0 is the classic Win11 case), re-lift the
+       HWND so the clipped Chromium caption stays off-screen.
+    2) If the top edge still fails WindowFromPoint, nudge the window region up
+       in 2px steps (max 20px) to compensate a DWM region-origin difference.
     """
     try:
         if not hwnd or _state.get("dragging") or u.IsIconic(hwnd):
             return False
+        if _state.get("maxed") == hwnd or u.IsZoomed(hwnd):
+            return False
+        r, c, _l, _t = _metrics(hwnd)
+        ins = _insets(hwnd)
+        origin = _state.get("vis_origin")
+        if origin:
+            want_x, want_y = origin[0] - ins[0], origin[1] - ins[1]
+            if abs(r.left - want_x) > 3 or abs(r.top - want_y) > 3:
+                moves = int(_state.get("external_moves") or 0) + 1
+                _state["external_moves"] = moves
+                if moves >= 2:
+                    _log("external window move (%d,%d) -> want (%d,%d), re-lifting" %
+                         (r.left, r.top, want_x, want_y))
+                    u.SetWindowPos(hwnd, None, want_x, want_y, 0, 0,
+                                   SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+                    _apply_region(hwnd)
+                    _state["external_moves"] = 0
+                    return True
+        else:
+            _state["vis_origin"] = _visible_rect(hwnd)[:2]
         if u.GetForegroundWindow() != hwnd:
             _state["top_misses"] = 0
             return False
@@ -800,9 +822,11 @@ def geometry_info():
             dx, dy = ext.left - r.left, ext.top - r.top
             if dx or dy:
                 extended = " · DWM 边框偏移 (%d,%d)" % (dx, dy)
+        origin = _state.get("vis_origin")
+        moved = bool(origin and abs(r.top - (origin[1] - t)) > 3)
+        status = "穿透(窗口被外部移动)" if moved else ("OK" if _top_hit_ok(hwnd) else "穿透")
         return ("- 窗口：标题栏内偏移 %dpx · 可见区域 %dx%d · 区域补偿 %dpx · 顶边命中 %s%s"
-                % (t, vw, vh, int(_state.get("region_bias") or 0),
-                   "OK" if _top_hit_ok(hwnd) else "穿透", extended))
+                % (t, vw, vh, int(_state.get("region_bias") or 0), status, extended))
     except Exception as e:
         return "- 窗口：几何读取失败 (%s)" % type(e).__name__
 
@@ -842,13 +866,39 @@ def _adopt(hwnd):
             rect = None
     if rect:
         _place_visible(hwnd, rect[0], rect[1], rect[2], rect[3])
+        _state["vis_origin"] = (rect[0], rect[1])
     else:
         # No remembered bounds: lift the raw app window so its page starts at
         # the original window top (the hidden caption sits above it).
         u.SetWindowPos(hwnd, None, r.left, r.top - t, 0, 0,
                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+        _state["vis_origin"] = (r.left, r.top)
     _apply_region(hwnd)
     return bool(rect and saved.get("maxed"))
+
+
+def launch_position():
+    """Edge --window-position / --window-size hint derived from the remembered
+    visible page rect, so Edge doesn't restore its own bounds at y=0 and undo
+    the caption lift.  Returns ((x, y), (w, h)) or (None, None)."""
+    try:
+        saved = _load_win_state()
+        if not saved or not isinstance(saved.get("rect"), (list, tuple)):
+            return None, None
+        x, y, w, h = [int(v) for v in saved["rect"]]
+        if w < 800 or h < 500:
+            return None, None
+        vx, vy = u.GetSystemMetrics(76), u.GetSystemMetrics(77)
+        vw, vh = u.GetSystemMetrics(78), u.GetSystemMetrics(79)
+        w = max(600, min(w, int(vw * 0.95)))
+        h = max(400, min(h, int(vh * 0.95)))
+        x = max(vx, min(x, vx + vw - max(240, w // 2)))
+        y = max(vy, min(y, vy + vh - 160))
+        # Approximate insets at 96dpi; _adopt() refines using the real child HWND.
+        l, t = 7, CAPTION_H
+        return (x - l, y - t), (w + 2 * l, h + l + t)
+    except Exception:
+        return None, None
 
 
 def _hwnd():
@@ -897,6 +947,11 @@ def win_drag():
                 time.sleep(0.008)
         finally:
             _state["dragging"] = False
+            try:
+                vx, vy, _vw, _vh = _visible_rect(hwnd)
+                _state["vis_origin"] = (vx, vy)
+            except Exception:
+                pass
 
     threading.Thread(target=_loop, daemon=True).start()
     return True
@@ -1213,6 +1268,9 @@ def start(icon_path, on_open, on_exit, on_notify_click=None, balloon_icon=None, 
                             key = (True, restore)
                         else:
                             key = (False, vis)
+                            # Do NOT rewrite vis_origin from an externally moved
+                            # HWND: that would accept the caption strip as normal.
+                            # vis_origin is only set on adopt / user drag.
                         if key != pending_key:
                             pending_key = key
                             pending_since = time.time()

@@ -23,6 +23,7 @@ import winframe
 BASE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.abspath(os.path.join(BASE_DIR, "web"))
 MGR = None
+PET_PROC = None
 EDGE_CANDIDATES = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
@@ -73,6 +74,32 @@ def _find_player(pref="auto"):
     return None
 
 
+def pet_start():
+    """Launch the local pixel desktop pet alongside KLEE (source tree only)."""
+    global PET_PROC
+    if PET_PROC and PET_PROC.poll() is None:
+        return True
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pet.py")
+    if not os.path.isfile(script):
+        return False
+    try:
+        PET_PROC = subprocess.Popen([sys.executable, script],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except Exception:
+        return False
+
+
+def pet_stop():
+    global PET_PROC
+    p, PET_PROC = PET_PROC, None
+    if p and p.poll() is None:
+        try:
+            p.terminate()
+        except Exception:
+            pass
+
+
 def open_window(url: str, size=None):
     """Launch a frameless Edge app window pointing at the local UI."""
     edge = None
@@ -85,12 +112,20 @@ def open_window(url: str, size=None):
     profile = os.path.join(engine.DATA_DIR, "edge_profile")
     os.makedirs(profile, exist_ok=True)
     try:
-        subprocess.Popen(
-            [edge, "--app=" + url,
-             "--window-size=%d,%d" % (size or (1480, 940)), "--user-data-dir=" + profile,
-             "--no-first-run", "--disable-features=Translate,msEdgeSplitScreen",
-             "--disable-background-mode"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        pos, sz = None, None
+        try:
+            import winframe
+            pos, sz = winframe.launch_position()
+        except Exception:
+            pass
+        args = [edge, "--app=" + url,
+                "--window-size=%d,%d" % (sz or size or (1480, 940)),
+                "--user-data-dir=" + profile]
+        if pos:
+            args.append("--window-position=%d,%d" % pos)
+        args += ["--no-first-run", "--disable-features=Translate,msEdgeSplitScreen",
+                 "--disable-background-mode"]
+        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return True
     except Exception:
         return False
@@ -504,6 +539,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": "任务不存在"}, 404)
                 return self._json({"ok": True,
                                    "text": t.export_links(body.get("format") or "aria2")})
+            if path == "/api/pet":
+                en = bool(body.get("enable"))
+                MGR.update_settings({"pet_enabled": en})
+                if en:
+                    ok = pet_start()
+                else:
+                    pet_stop()
+                    ok = True
+                return self._json({"ok": ok, "enabled": en})
             if path == "/api/pause-all":
                 n = MGR.pause_all()
                 return self._json({"ok": True, "paused": n, "paused_all": True})
@@ -535,6 +579,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if path == "/api/quit":
                 log.event("app", "quit requested via API")
+                pet_stop()
                 _mark_clean_pid()
                 winframe.win_close()
                 threading.Thread(target=lambda: (time.sleep(0.5), os._exit(0)), daemon=True).start()
@@ -660,6 +705,8 @@ class Handler(BaseHTTPRequestHandler):
 def make_server(port: int):
     global MGR
     MGR = engine.Manager()
+    if MGR.settings.get("pet_enabled"):
+        pet_start()
     remote.set_manager(MGR)
     log.event("server", "listening on 127.0.0.1:%d" % port)
     MGR.on_quick = lambda: open_window("http://127.0.0.1:%d/?quick=1" % port)

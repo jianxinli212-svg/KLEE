@@ -69,8 +69,13 @@ def _windows_version():
             except Exception:
                 pass
         winreg.CloseKey(k)
-        return "%s %s (build %s)" % (out.get("ProductName", "Windows"),
-                                     out.get("DisplayVersion", ""),
+        name = out.get("ProductName", "Windows")
+        build = int(out.get("CurrentBuild") or 0)
+        # Win11 builds start at 22000; some OEM/Chinese images still report the
+        # Windows 10 ProductName string, so derive the real family from build.
+        if build >= 22000 and "Windows 11" not in name:
+            name = name.replace("Windows 10", "Windows 11")
+        return "%s %s (build %s)" % (name, out.get("DisplayVersion", ""),
                                      out.get("CurrentBuild", ""))
     except Exception:
         return platform.platform()

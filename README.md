@@ -5,7 +5,7 @@
 **粘贴分享链接 → 勾选文件 → 多直链并行下载** ⚡
 免登录 · 免解析站 · 不限文件大小 · 单文件 exe 免安装 · 全免费
 
-![KLEE](https://img.shields.io/badge/version-v1.14.2-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
+![KLEE](https://img.shields.io/badge/version-v1.14.3-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
 
 > 「锵锵——下载完成！」 🎀 可莉陪你把每一份分享稳稳下完 ~
 
@@ -234,6 +234,12 @@
 | `.github/workflows/release.yml` | push 标签自动构建发布的 CI |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png / **tutorial.mp4 内置演示视频**） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.14.3 更新（修复 Win11 下 Edge 复位窗口导致的顶部穿透层）
+
+- **真正的根因**：Edge 在启动后会按自己的偏好把窗口复位到屏幕顶部 y=0（默认 1480×940），把 KLEE 抬升隐藏 Chromium 标题栏的操作覆盖掉；此前只在首次发现窗口时抬升一次，且顶边命中自检只查可见区域内部，没发现窗口被外部移动
+- 启动 Edge 时按已保存的可见矩形直接传 `--window-position` / `--window-size`，避免 Edge 自己复位；运行期持续监测外部移动并自动重新抬升（拖拽结束后记录新位置，不打架）
+- 诊断工具修正系统版本判定：build ≥ 22000 一律识别为 Windows 11（部分 WIN11 镜像 ProductName 仍写 Windows 10）
 
 ## v1.14.2 更新（Win11 顶部穿透层运行期自校验）
 
