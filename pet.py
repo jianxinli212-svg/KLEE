@@ -58,6 +58,7 @@ WM_MOVE = 0x0003
 WM_EXITSIZEMOVE = 0x0232
 WM_TIMER = 0x0113
 WM_DESTROY = 0x0002
+WM_QUIT = 0x0012
 MENU_OPEN = 1001
 MENU_POKE = 1002
 MENU_MUTE = 1003
@@ -136,6 +137,9 @@ u.KillTimer.argtypes = [P, ctypes.c_size_t]
 u.TranslateMessage.argtypes = [P]
 u.DispatchMessageW.argtypes = [P]
 u.PostQuitMessage.argtypes = [ctypes.c_int]
+u.PostMessageW.argtypes = [P, wintypes.UINT, P, P]
+u.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, P, P]
+k32.GetCurrentThreadId.restype = wintypes.DWORD
 u.DestroyWindow.argtypes = [P]
 k32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
 k32.GetModuleHandleW.restype = P
@@ -221,6 +225,7 @@ class KleePet:
         self._cache = {}          # (act, idx) -> raw BGRA bytes
         self._cur_raw = b""
         self.hwnd = None
+        self._tid = 0
         self.hdc = None
         self.dib = None
         self.bits = None
@@ -504,7 +509,8 @@ class KleePet:
             u.SetWindowPos(self.hwnd, None, max(vx, x), max(vy, y), 0, 0, 0x0001 | 0x0004)
             _save_pos(max(vx, x), max(vy, y))
         elif cmd == MENU_EXIT:
-            u.PostMessageW(self.hwnd, WM_DESTROY, None, None)
+            self._notify_pet_off()
+            u.PostMessageW(self.hwnd, WM_DESTROY, 0, 0)
 
     def open_klee(self):
         try:
@@ -513,6 +519,16 @@ class KleePet:
             port = self.port
         try:
             os.startfile("http://127.0.0.1:%d/" % port)
+        except Exception:
+            pass
+
+    def _notify_pet_off(self):
+        """Keep KLEE's pet_enabled switch in sync when exiting from the pet menu."""
+        try:
+            req = urllib.request.Request(
+                "http://127.0.0.1:%d/api/pet" % self.port, data=b'{"enable":false}',
+                headers={"Content-Type": "application/json"}, method="POST")
+            urllib.request.urlopen(req, timeout=1.0).read()
         except Exception:
             pass
 
@@ -558,15 +574,22 @@ class KleePet:
         return u.DefWindowProcW(hwnd, msg, wp, lp)
 
     def request_stop(self):
-        """Thread-safe stop request (used when embedded in the KLEE process)."""
+        """Thread-safe stop request (used when embedded in the KLEE process).
+
+        Posts WM_QUIT directly to the pet's message-loop thread so shutdown
+        cannot fail from a stale/truncated HWND.
+        """
         self._stop.set()
         try:
-            if self.hwnd:
-                u.PostMessageW(self.hwnd, WM_DESTROY, None, None)
-        except Exception:
-            pass
+            if self._tid:
+                u.PostThreadMessageW(self._tid, WM_QUIT, 0, 0)
+            elif self.hwnd:
+                u.PostMessageW(self.hwnd, WM_DESTROY, 0, 0)
+        except Exception as e:
+            _log("request_stop error: %r" % (e,))
 
     def start(self, single_instance=True):
+        self._tid = k32.GetCurrentThreadId()
         # standalone runs are single-instance; embedded mode relies on KLEE itself
         if single_instance:
             k32.CreateMutexW(None, True, "KLEE_PixelPet_SingleInstance")

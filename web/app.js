@@ -1151,20 +1151,25 @@ els.settingsSave.addEventListener('click', async () => {
     watchdog: els.setWatchdog.checked,
   };
   const wantPet = els.setPet.checked;
-  const petChanged = wantPet !== !!((state.settings || {}).pet_enabled);
   try {
     const r = await fetch('/api/settings', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     if (!r.ok) throw new Error('保存失败');
-    if (petChanged) {
-      try {
-        const pr = await fetch('/api/pet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enable: wantPet }) });
-        const pj = await pr.json();
-        if (wantPet && !pj.ok) toast('桌宠资源缺失，已保持关闭', 'err');
-      } catch (_) {}
-    }
+    // Always sync the pet: comparing against cached state.settings can miss a
+    // toggle when poll() hasn't caught up, leaving the pet running after save.
+    try {
+      const pr = await fetch('/api/pet', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enable: wantPet }),
+      });
+      const pj = await pr.json();
+      if (!pj.ok) {
+        els.setPet.checked = !!pj.enabled;
+        if (wantPet) toast('桌宠资源缺失，已保持关闭', 'err');
+      }
+    } catch (_) {}
     applyTheme(els.setTheme.value);
     closeSettings();
     toast('设置已保存', 'ok');
@@ -1215,7 +1220,7 @@ function renderUpdateStatus(s) {
   els.updBarFill.style.width = Math.round((s.progress || 0) * 100) + '%';
   els.updNotes.hidden = !(s.available && s.notes);
   if (s.available && s.notes) els.updNotes.textContent = s.notes;
-  const cur = 'v' + (s.current || '1.15.1');
+  const cur = 'v' + (s.current || '1.15.2');
   // keep every on-screen version label in sync with the running exe
   const verEl = $('statVer');
   if (verEl) verEl.textContent = cur;
