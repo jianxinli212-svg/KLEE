@@ -83,7 +83,13 @@ def pet_start():
     """
     global PET, PET_THREAD
     if PET_THREAD and PET_THREAD.is_alive():
-        return True
+        if PET is not None and getattr(PET, "_stop", None) and PET._stop.is_set():
+            PET_THREAD.join(3.0)
+            if PET_THREAD.is_alive():
+                log.event("pet", "previous thread still alive -> refuse second pet")
+                return False
+        else:
+            return True
     try:
         import pet as petmod
         if not os.path.isfile(petmod.FRAMES_BIN):
@@ -652,7 +658,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/test-notify":
                 ok = False
                 try:
-                    engine._play_done_sound()
+                    if not MGR.settings.get("pet_enabled", False):
+                        engine._play_done_sound()
                     ok = bool(MGR.on_notify("测试文件_可莉登场预览.zip"))
                 except Exception:
                     ok = False

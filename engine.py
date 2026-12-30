@@ -104,6 +104,14 @@ def _play_done_sound() -> bool:
     """Play the bundled Klee 'join the team' clip when a download completes.
     assets/klee_done.wav (converted from 可莉语音 69.加入队伍·其二) lives in the
     PyInstaller bundle under sys._MEIPASS, or next to the sources."""
+    # Blanket guard: when the pixel pet is enabled it speaks completion lines
+    # itself; skip this clip for every caller (auto completion, test sound, ...)
+    # so two identical Klee voices never overlap.
+    try:
+        if json.load(open(SETTINGS_PATH, encoding="utf-8")).get("pet_enabled"):
+            return True
+    except Exception:
+        pass
     p = os.path.join(getattr(sys, "_MEIPASS", APP_DIR), "assets", "klee_done.wav")
     if not os.path.isfile(p):
         return False
@@ -2382,7 +2390,9 @@ class Manager:
                 self._done_batch_timer = None
         if not names:
             return
-        if self.settings.get("sound_on_done", True):
+        # When the pixel pet is on, it speaks completion lines itself; playing
+        # klee_done.wav here too would overlap two voices on the same event.
+        if self.settings.get("sound_on_done", True) and not self.settings.get("pet_enabled", False):
             if not _play_done_sound():
                 try:
                     import winsound

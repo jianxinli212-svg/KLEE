@@ -53,12 +53,25 @@ HTTRANSPARENT = -1
 WM_NCHITTEST = 0x0084
 WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
+WM_NCLBUTTONDOWN = 0x00A1
+WM_NCLBUTTONUP = 0x00A2
+WM_MOUSEMOVE = 0x0200
+WM_NCMOUSEMOVE = 0x00A0
+VK_LBUTTON = 0x01
 WM_RBUTTONUP = 0x0204
+WM_NCRBUTTONUP = 0x00A4
 WM_MOVE = 0x0003
 WM_EXITSIZEMOVE = 0x0232
 WM_TIMER = 0x0113
 WM_DESTROY = 0x0002
 WM_QUIT = 0x0012
+
+# Process-wide voice gate: survives OFF->ON restarts / multiple KleePet
+# instances inside KLEE, unlike a per-instance lock.
+_VOICE_GLOCK = threading.Lock()
+_GLOBAL_VOICE_UNTIL = [0.0]
+_GLOBAL_ALIASES = set()
+_VOICE_SEQ = [0]
 MENU_OPEN = 1001
 MENU_POKE = 1002
 MENU_MUTE = 1003
@@ -66,7 +79,7 @@ MENU_RESET = 1004
 MENU_EXIT = 1005
 
 FRAME_MS = 220
-SPEED = {"idle": 220, "blink": 100, "walk": 130, "run": 100, "run_l": 100,
+SPEED = {"idle": 150, "blink": 100, "walk": 130, "run": 100, "run_l": 100,
          "side_run": 100, "side_run_l": 100, "jump": 85, "celebrate": 95,
          "drag": 100, "sleep": 300, "turn": 100, "talk": 160,
          "dodoco": 120, "bomb": 95, "clover": 110, "jail": 110,
@@ -74,16 +87,41 @@ SPEED = {"idle": 220, "blink": 100, "walk": 130, "run": 100, "run_l": 100,
 RANDOM_ACTS = [
     ("jump", 1.5, 4, ""), ("celebrate", 1.8, 2, "done"),
     ("run", 1.6, 2, ""), ("run_l", 1.6, 2, ""), ("walk", 2.1, 4, ""),
-    ("side_run", 1.2, 2, ""), ("side_run_l", 1.2, 2, ""), ("turn", 1.6, 3, ""),
+    ("side_run", 1.2, 2, ""), ("side_run_l", 1.2, 2, ""),
     ("talk", 2.2, 3, "click"), ("dodoco", 1.6, 2, "click"),
     ("bomb", 2.0, 2, "burst"), ("clover", 1.8, 2, "greet"),
     ("wave", 1.4, 3, "click"), ("yawn", 2.3, 2, "paused"),
     ("jail", 1.7, 1, "paused"), ("sleep", 3.6, 1, "paused"),
 ]
 CLICK_ACTS = ("jump", "celebrate", "walk", "run", "run_l", "side_run",
-              "side_run_l", "turn", "talk", "dodoco", "bomb", "clover",
+              "side_run_l", "talk", "dodoco", "bomb", "clover",
               "wave", "yawn")
-BLINK_EVERY = 4.6
+# Instant left<->right flips between mirrored frames look jittery ("鬼畜").
+MIRROR_OF = {"run": "run_l", "run_l": "run",
+             "side_run": "side_run_l", "side_run_l": "side_run"}
+# Facing direction matters across different actions too: run (right) followed
+# by side_run_l (left) is the same jarring left/right flip.
+FACING = {"run": 1, "side_run": 1, "walk": 1,
+          "run_l": -1, "side_run_l": -1}
+
+
+def _opposite_facing(act):
+    d = FACING.get(act)
+    return {k for k, v in FACING.items() if v == -d} if d else set()
+
+
+def _draw_safe(bag, blocked, act_of=lambda x: x):
+    """Draw an item that isn't the mirror of the last shown act(s).
+
+    Skipped mirror items stay in the bag for later in the same round, so every
+    action still plays exactly once per round with no adjacent left/right flip.
+    """
+    blocked = {b for b in blocked if b}
+    for i in range(len(bag) - 1, -1, -1):
+        if act_of(bag[i]) not in blocked:
+            return bag.pop(i)
+    return None      # only mirror(s) left -> defer to next round
+BLINK_EVERY = 3.2
 BLINK_MS = 240
 
 
@@ -110,6 +148,7 @@ u.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR
                               ctypes.c_int, ctypes.c_int, P, P, P, P]
 u.CreateWindowExW.restype = P
 u.RegisterClassW.argtypes = [P]
+u.UnregisterClassW.argtypes = [wintypes.LPCWSTR, P]
 u.DefWindowProcW.argtypes = [P, wintypes.UINT, P, P]
 u.DefWindowProcW.restype = ctypes.c_ssize_t
 u.GetWindowRect.argtypes = [P, P]
@@ -132,6 +171,8 @@ u.GetMessageW.argtypes = [P, P, wintypes.UINT, wintypes.UINT]
 u.ShowWindow.argtypes = [P, ctypes.c_int]
 u.IsWindow.argtypes = [P]
 u.IsWindow.restype = wintypes.BOOL
+u.GetAsyncKeyState.argtypes = [ctypes.c_int]
+u.GetAsyncKeyState.restype = ctypes.c_short
 u.SetTimer.argtypes = [P, ctypes.c_size_t, wintypes.UINT, P]
 u.KillTimer.argtypes = [P, ctypes.c_size_t]
 u.TranslateMessage.argtypes = [P]
@@ -151,6 +192,12 @@ g.SelectObject.argtypes = [P, P]
 g.SelectObject.restype = P
 g.DeleteObject.argtypes = [P]
 g.DeleteDC.argtypes = [P]
+g.CreateFontW.argtypes = [ctypes.c_int] * 5 + [wintypes.DWORD] * 8 + [wintypes.LPCWSTR]
+g.CreateFontW.restype = P
+g.TextOutW.argtypes = [P, ctypes.c_int, ctypes.c_int, wintypes.LPCWSTR, ctypes.c_int]
+g.SetTextColor.argtypes = [P, wintypes.DWORD]
+g.SetTextColor.restype = wintypes.DWORD
+g.SetBkMode.argtypes = [P, ctypes.c_int]
 u.UpdateLayeredWindow.argtypes = [P, P, P, P, P, P, wintypes.DWORD, P, wintypes.DWORD]
 u.UpdateLayeredWindow.restype = wintypes.BOOL
 mm.mciSendStringW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.UINT, P]
@@ -215,6 +262,140 @@ def _extract_voice():
         return False
 
 
+class KleeMenu:
+    """KLEE-styled layered popup menu (warm cream card, rounded corners,
+    accent hover) — matches the in-app design instead of Win32 system menu."""
+    W, PAD, ITEM_H = 172, 8, 30
+    BG = (255, 253, 249)
+    BORDER = (226, 212, 198)
+    HOVER = (253, 236, 227)
+    TEXT = (62, 34, 46)
+    ACCENT = (228, 81, 44)
+
+    def __init__(self, on_select):
+        self.on_select = on_select
+        self.items = []
+        self.hover = -1
+        self.visible = False
+        self.hwnd = None
+        self.hdc = self.dib = self.bits = self.old_bmp = self.font = None
+        self._cls = "KLEEPetMenu_%d_%x" % (os.getpid(), id(self))
+        self._proc = WNDPROC(self._on_msg)
+        cls = WNDCLASSW()
+        cls.lpfnWndProc = self._proc
+        cls.hInstance = k32.GetModuleHandleW(None)
+        cls.lpszClassName = self._cls
+        u.RegisterClassW(ctypes.byref(cls))
+        self.h = self.PAD * 2 + 30 * 5
+        self.hwnd = u.CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            self._cls, "KLEE Menu", WS_POPUP, 0, 0, self.W, self.h,
+            None, None, cls.hInstance, None)
+        self.hdc = g.CreateCompatibleDC(None)
+        bmi = BITMAPINFO()
+        bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.bmiHeader.biWidth = self.W
+        bmi.bmiHeader.biHeight = -self.h
+        bmi.bmiHeader.biPlanes = 1
+        bmi.bmiHeader.biBitCount = 32
+        bmi.bmiHeader.biCompression = BI_RGB
+        self.bits = P()
+        self.dib = g.CreateDIBSection(self.hdc, ctypes.byref(bmi), DIB_RGB_COLORS,
+                                      ctypes.byref(self.bits), None, 0)
+        self.old_bmp = g.SelectObject(self.hdc, self.dib)
+        self.font = g.CreateFontW(-15, 0, 0, 0, 400, 0, 0, 0,
+                                  134, 0, 0, 0, 0, "Microsoft YaHei UI")
+
+    def _inside(self, x, y):
+        return (0 <= x < self.W and 0 <= y < self.h)
+
+    def _render(self):
+        buf = bytearray(self.W * self.h * 4)
+        r = 10
+        for y in range(self.h):
+            for x in range(self.W):
+                # rounded rectangle alpha mask
+                dx = max(r - x, 0, x - (self.W - 1 - r))
+                dy = max(r - y, 0, y - (self.h - 1 - r))
+                inside = (dx * dx + dy * dy) <= r * r
+                if not inside:
+                    continue
+                edge = (dx * dx + dy * dy >= (r - 1) * (r - 1)
+                        or x == 0 or y == 0 or x == self.W - 1 or y == self.h - 1)
+                row = (y - self.PAD) // self.ITEM_H
+                col = self.BORDER if edge else self.BG
+                if 0 <= row < len(self.items) and row == self.hover:
+                    col = self.HOVER if not edge else self.BORDER
+                if (y > self.PAD and (y - self.PAD) % self.ITEM_H == 0
+                        and 0 < row < len(self.items)):
+                    col = (240, 230, 220)
+                j = (y * self.W + x) * 4
+                buf[j], buf[j + 1], buf[j + 2], buf[j + 3] = col[2], col[1], col[0], 255
+        ctypes.memmove(self.bits, bytes(buf), len(buf))
+        g.SetBkMode(self.hdc, 1)   # TRANSPARENT
+        g.SetTextColor(self.hdc, self.TEXT[0] | (self.TEXT[1] << 8) | (self.TEXT[2] << 16))
+        old = g.SelectObject(self.hdc, self.font)
+        for i, (label, _cmd) in enumerate(self.items):
+            ty = self.PAD + i * self.ITEM_H + 7
+            g.TextOutW(self.hdc, 18, ty, label, len(label))
+        g.SelectObject(self.hdc, old)
+        # GDI text may zero the alpha channel; restore rounded alpha mask
+        p = (ctypes.c_ubyte * (self.W * self.h * 4)).from_address(self.bits.value)
+        for y in range(self.h):
+            for x in range(self.W):
+                dx = max(r - x, 0, x - (self.W - 1 - r))
+                dy = max(r - y, 0, y - (self.h - 1 - r))
+                p[(y * self.W + x) * 4 + 3] = 255 if dx * dx + dy * dy <= r * r else 0
+        pt = wintypes.POINT(0, 0)
+        sz = wintypes.SIZE(self.W, self.h)
+        blend = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
+        u.UpdateLayeredWindow(self.hwnd, None, None, ctypes.byref(sz),
+                              self.hdc, ctypes.byref(pt), 0, ctypes.byref(blend), ULW_ALPHA)
+
+    def show(self, x, y, items):
+        self.items = items
+        self.h = self.PAD * 2 + self.ITEM_H * len(items)
+        self.hover = -1
+        vx, vy, vw, vh = _virtual_bounds()
+        x = max(vx, min(x, vx + vw - self.W))
+        y = max(vy, min(y, vy + vh - self.h))
+        u.SetWindowPos(self.hwnd, None, x, y, self.W, self.h, 0x0004)
+        self._render()
+        u.ShowWindow(self.hwnd, 4)
+        self.visible = True
+
+    def hide(self):
+        self.visible = False
+        u.ShowWindow(self.hwnd, 0)
+
+    def _on_msg(self, hwnd, msg, wp, lp):
+        if msg == WM_NCHITTEST:
+            r = wintypes.RECT()
+            u.GetWindowRect(hwnd, ctypes.byref(r))
+            x, y = (lp & 0xFFFF) - r.left, ((lp >> 16) & 0xFFFF) - r.top
+            return 1 if self._inside(x, y) else HTTRANSPARENT
+        if msg == WM_MOUSEMOVE:
+            x, y = lp & 0xFFFF, (lp >> 16) & 0xFFFF
+            row = (y - self.PAD) // self.ITEM_H
+            new_hover = row if self._inside(x, y) and 0 <= row < len(self.items) else -1
+            if new_hover != self.hover:
+                self.hover = new_hover
+                self._render()
+            return 0
+        if msg == WM_LBUTTONUP:
+            x, y = lp & 0xFFFF, (lp >> 16) & 0xFFFF
+            row = (y - self.PAD) // self.ITEM_H
+            cmd = self.items[row][1] if 0 <= row < len(self.items) and self._inside(x, y) else None
+            self.hide()
+            if cmd is not None:
+                self.on_select(cmd)
+            return 0
+        if msg == WM_RBUTTONUP:
+            self.hide()
+            return 0
+        return u.DefWindowProcW(hwnd, msg, wp, lp)
+
+
 class KleePet:
     def __init__(self, port=17890):
         self.port = port
@@ -225,6 +406,8 @@ class KleePet:
         self._cache = {}          # (act, idx) -> raw BGRA bytes
         self._cur_raw = b""
         self.hwnd = None
+        self.menu = None
+        self._cls_name = None
         self._tid = 0
         self.hdc = None
         self.dib = None
@@ -242,7 +425,7 @@ class KleePet:
         self.voice_until = 0.0
         self.voice_seq = 0
         self._alias = None
-        self._voice_lock = threading.Lock()
+        self._voice_lock = _VOICE_GLOCK
         self.muted = False
         self.rand_act = None
         self.rand_until = 0.0
@@ -253,6 +436,7 @@ class KleePet:
         self._click_bag = []
         self.last_click_act = None
         self.last_rand_act = None
+        self.run_act = "run"
         self._down = None
         self._stop = threading.Event()
         self.catalog = {}
@@ -306,18 +490,18 @@ class KleePet:
                               ctypes.byref(blend), ULW_ALPHA)
 
     # ---- voice -----------------------------------------------------------
-    def speak(self, kind, min_gap=2.5):
+    def speak(self, kind, min_gap=5.0):
         """Play one official line; returns duration in seconds (0 if skipped).
 
-        Serialised with a lock so the UI thread (click) and the polling thread
-        (state change) can never start two overlapping lines, and the MCI
-        length is queried before play (retried) so voice_until is reliable.
+        Serialised with a process-wide lock + timestamp so UI thread, polling
+        thread and any restarted pet instance can never play two lines at once.
         """
-        with self._voice_lock:
+        with _VOICE_GLOCK:
             if self.muted or not self.voice_ready:
                 return 0.0
             now = time.time()
-            if now < self.voice_until or now - self.last_voice_t < min_gap:
+            if (now < self.voice_until or now < _GLOBAL_VOICE_UNTIL[0]
+                    or now - self.last_voice_t < min_gap):
                 return 0.0
             ids = self.state_map.get(kind) or []
             if not ids or not self.items:
@@ -328,11 +512,16 @@ class KleePet:
             path = os.path.join(VOICE_DIR, self.items[idx]["file"])
             if not os.path.isfile(path):
                 return 0.0
-            # hard guarantee: only one MCI alias alive at a time
-            if self._alias:
-                mm.mciSendStringW("close " + self._alias, None, 0, None)
-                self._alias = None
-            self.voice_seq += 1
+            # hard guarantee: stop/close EVERY alias ever opened in this process
+            # (even ones owned by a previous pet instance after OFF->ON)
+            for old in list(_GLOBAL_ALIASES):
+                mm.mciSendStringW("stop " + old, None, 0, None)
+                rc = mm.mciSendStringW("close " + old, None, 0, None)
+                _log("VOICE purge %s rc=%d" % (old, rc))
+            _GLOBAL_ALIASES.clear()
+            self._alias = None
+            _VOICE_SEQ[0] += 1
+            self.voice_seq = _VOICE_SEQ[0]
             alias = "kleepet%d" % self.voice_seq
             buf = ctypes.create_unicode_buffer(64)
             rc = mm.mciSendStringW('open "%s" type mpegvideo alias %s' % (path, alias),
@@ -356,14 +545,21 @@ class KleePet:
                 mm.mciSendStringW("close " + alias, None, 0, None)
                 return 0.0
             self._alias = alias
+            _GLOBAL_ALIASES.add(alias)
             self.last_voice_t = now
-            self.voice_until = now + ms / 1000.0 + 0.25
+            self.voice_until = now + ms / 1000.0 + 1.5   # >=1.5s silence after each line
+            _GLOBAL_VOICE_UNTIL[0] = self.voice_until
+            _log("VOICE play %s alias=%s ms=%d until=%.2f" % (kind, alias, ms, self.voice_until))
 
             def _close_later():
-                time.sleep(ms / 1000.0 + 0.45)
-                with self._voice_lock:
+                time.sleep(ms / 1000.0 + 0.55)
+                with _VOICE_GLOCK:
+                    if alias in _GLOBAL_ALIASES:
+                        mm.mciSendStringW("stop " + alias, None, 0, None)
+                        rc = mm.mciSendStringW("close " + alias, None, 0, None)
+                        _GLOBAL_ALIASES.discard(alias)
+                        _log("VOICE close %s rc=%d" % (alias, rc))
                     if self._alias == alias:
-                        mm.mciSendStringW("close " + alias, None, 0, None)
                         self._alias = None
 
             threading.Thread(target=_close_later, daemon=True).start()
@@ -383,36 +579,62 @@ class KleePet:
         if not pool:
             self.next_rand_at = now + 6.0
             return
-        if not self._bag:
+        blocked = list(_opposite_facing(getattr(self, "last_act", None)) |
+                       _opposite_facing(self.last_rand_act)|
+                       {MIRROR_OF.get(getattr(self, "last_act", None)),
+                        MIRROR_OF.get(self.last_rand_act)})
+        entry = None
+        for _ in range(3):
+            if not self._bag:
+                self._bag = list(pool)
+                random.shuffle(self._bag)
+                if len(self._bag) > 1 and self._bag[-1][0] == self.last_rand_act:
+                    self._bag[-1], self._bag[0] = self._bag[0], self._bag[-1]
+            entry = _draw_safe(self._bag, blocked, lambda r: r[0])
+            if entry is not None:
+                break
+        if entry is None:
             self._bag = list(pool)
             random.shuffle(self._bag)
-            if len(self._bag) > 1 and self._bag[-1][0] == self.last_rand_act:
-                self._bag[-1], self._bag[0] = self._bag[0], self._bag[-1]
-        act, dur, _, voice = self._bag.pop()
+            entry = _draw_safe(self._bag, blocked, lambda r: r[0]) or self._bag.pop()
+        act, dur, _, voice = entry
         self.last_rand_act = act
-        vlen = self.speak(voice, min_gap=0) if voice else 0.0
+        vlen = self.speak(voice, min_gap=4.0) if voice else 0.0
         self.rand_act = act
         self.rand_until = max(now + dur, now + vlen + 0.15)
-        self.next_rand_at = max(self.rand_until, self.voice_until) + random.uniform(1.2, 3.0)
+        self.next_rand_at = max(self.rand_until, self.voice_until) + random.uniform(2.5, 5.0)
 
     def _play_click_act(self, voice=True):
         pool = [a for a in CLICK_ACTS if a in self.frames]
         if not pool:
             return
-        if not self._click_bag:
+        blocked = list(_opposite_facing(getattr(self, "last_act", None)) |
+                       _opposite_facing(self.last_click_act)|
+                       {MIRROR_OF.get(getattr(self, "last_act", None)),
+                        MIRROR_OF.get(self.last_click_act)})
+        act = None
+        for _ in range(3):
+            if not self._click_bag:
+                self._click_bag = list(pool)
+                random.shuffle(self._click_bag)
+                if len(self._click_bag) > 1 and self._click_bag[-1] == self.last_click_act:
+                    self._click_bag[-1], self._click_bag[0] = self._click_bag[0], self._click_bag[-1]
+            act = _draw_safe(self._click_bag, blocked)
+            if act is not None:
+                break
+        if act is None:
             self._click_bag = list(pool)
             random.shuffle(self._click_bag)
-            if len(self._click_bag) > 1 and self._click_bag[-1] == self.last_click_act:
-                self._click_bag[-1], self._click_bag[0] = self._click_bag[0], self._click_bag[-1]
-        act = self._click_bag.pop()
+            act = _draw_safe(self._click_bag, blocked) or self._click_bag.pop()
         self.last_click_act = act
+        _log("CLICK act=%s" % act)
         now = time.time()
-        vlen = self.speak("click", min_gap=0) if voice else 0.0
+        vlen = self.speak("click", min_gap=4.0) if voice else 0.0
         n = len(self.frames[act])
         base = SPEED.get(act, FRAME_MS) / 1000.0 * max(4, n)
         self.rand_act = act
         self.rand_until = max(now + base, now + vlen + 0.15)
-        self.next_rand_at = max(self.rand_until, self.voice_until) + 1.5
+        self.next_rand_at = max(self.rand_until, self.voice_until) + 2.5
 
     def _poll_loop(self):
         while not self._stop.is_set():
@@ -435,16 +657,18 @@ class KleePet:
                     elif active > 0 and self.limited:
                         self.state = "jail"
                     elif active > 0:
-                        self.state = ("run", "side_run", "run_l", "side_run_l")[int(now // 5) % 4]
+                        if self.prev_active == 0:
+                            self.run_act = random.choice(("run", "side_run"))
+                        self.state = self.run_act
                     else:
                         self.state = "idle"
                 if self.prev_done is not None:
                     if done_ids - self.prev_done:
                         self.state = "celebrate"
-                        vlen = self.speak("done", min_gap=0)
+                        vlen = self.speak("done", min_gap=6.0)
                         self.celebrate_until = max(now + 2.2, now + vlen + 0.15)
                     elif active > 0 and self.prev_active == 0:
-                        self.speak("download_start", min_gap=6.0)
+                        self.speak("download_start", min_gap=10.0)
                 self.prev_done = done_ids
                 self.prev_active = active
             if busy:
@@ -460,6 +684,22 @@ class KleePet:
         if self.state == "idle" and not self.rand_act and now >= self.last_blink_t + BLINK_EVERY:
             self.last_blink_t = now
             self.blink_until = now + BLINK_MS / 1000.0
+        # Drag only after real pointer travel (>10px); small WM_NCHITTEST /
+        # native-caption jitter on a plain click must not swallow the click.
+        if self._down:
+            if u.GetAsyncKeyState(VK_LBUTTON) & 0x8000:
+                if not self._down[2]:
+                    pt = wintypes.POINT()
+                    u.GetCursorPos(ctypes.byref(pt))
+                    if abs(pt.x - self._down[0]) + abs(pt.y - self._down[1]) > 10:
+                        self._down = (self._down[0], self._down[1], True)
+            else:
+                # Native caption drag may swallow WM_NCLBUTTONUP.  Always clear
+                # _down on release so the drag animation can't get stuck.
+                was_drag = self._down[2]
+                self._down = None
+                if not was_drag:
+                    self._play_click_act()
         if self._down and self._down[2]:
             act = "drag"
         elif self.rand_act:
@@ -468,10 +708,20 @@ class KleePet:
             act = "blink"
         else:
             act = self.state
+        # Final choke point: nothing in the display pipeline may flip left<->right
+        # in one step, regardless of whether the act came from a bag, download
+        # state, click, or drag end.
+        prev = getattr(self, "last_act", None)
+        if prev and (act == MIRROR_OF.get(prev) or act in _opposite_facing(prev)):
+            _log("MIRROR blocked %s -> %s" % (prev, act))
+            act = prev
         fl = self.frames.get(act) or self.frames["idle"]
         if act != getattr(self, "last_act", None):
             self.last_act = act
             self.frame_idx = 0
+            _log("ACT %s" % act)
+            if act == "drag":
+                _log("DRAG animation started")
         interval = SPEED.get(act, FRAME_MS)
         if act in ("run", "side_run", "run_l", "side_run_l") and self.speed > 0:
             mb = self.speed / (1024.0 * 1024.0)
@@ -486,23 +736,20 @@ class KleePet:
         u.SetTimer(self.hwnd, 1, 60, None)
 
     # ---- Win32 window ----------------------------------------------------
-    def _menu(self):
-        m = u.CreatePopupMenu()
-        u.AppendMenuW(m, 0, MENU_OPEN, "打开 KLEE")
-        u.AppendMenuW(m, 0, MENU_POKE, "可莉说一句")
-        u.AppendMenuW(m, 0, MENU_MUTE, "开启语音" if self.muted else "静音")
-        u.AppendMenuW(m, 0, MENU_RESET, "复位位置")
-        u.AppendMenuW(m, 0, MENU_EXIT, "退出桌宠")
-        pt = wintypes.POINT()
-        u.GetCursorPos(ctypes.byref(pt))
-        cmd = u.TrackPopupMenu(m, 0x0002 | 0x0100, pt.x, pt.y, 0, self.hwnd, None)
-        g.DeleteObject(m)
+    def _dispatch_menu(self, cmd):
         if cmd == MENU_OPEN:
             self.open_klee()
         elif cmd == MENU_POKE:
             self._play_click_act()
         elif cmd == MENU_MUTE:
             self.muted = not self.muted
+            if self.muted and self._alias:
+                with _VOICE_GLOCK:
+                    mm.mciSendStringW("stop " + self._alias, None, 0, None)
+                    mm.mciSendStringW("close " + self._alias, None, 0, None)
+                    _GLOBAL_ALIASES.discard(self._alias)
+                    self._alias = None
+            _log("MENU mute=%s" % self.muted)
         elif cmd == MENU_RESET:
             vx, vy, vw, vh = _virtual_bounds()
             x, y = vx + vw - self.w - 28, vy + vh - self.h - 72
@@ -511,6 +758,16 @@ class KleePet:
         elif cmd == MENU_EXIT:
             self._notify_pet_off()
             u.PostMessageW(self.hwnd, WM_DESTROY, 0, 0)
+
+    def _menu(self):
+        if self.menu is None:
+            return
+        pt = wintypes.POINT()
+        u.GetCursorPos(ctypes.byref(pt))
+        items = [("打开 KLEE", MENU_OPEN), ("可莉说一句", MENU_POKE),
+                 ("开启语音" if self.muted else "静音", MENU_MUTE),
+                 ("复位位置", MENU_RESET), ("退出桌宠", MENU_EXIT)]
+        self.menu.show(pt.x, pt.y, items)
 
     def open_klee(self):
         try:
@@ -543,19 +800,31 @@ class KleePet:
                 if a > 16:
                     return HTCAPTION
             return HTTRANSPARENT
-        if msg == WM_LBUTTONDOWN:
+        if msg in (WM_LBUTTONDOWN, WM_NCLBUTTONDOWN):
+            if self.menu and self.menu.visible:
+                self.menu.hide()
+                return 0
             pt = wintypes.POINT()
             u.GetCursorPos(ctypes.byref(pt))
             self._down = (pt.x, pt.y, False)
+            if msg == WM_NCLBUTTONDOWN:
+                return u.DefWindowProcW(hwnd, msg, wp, lp)   # native caption drag
             return 0
-        if msg == WM_LBUTTONUP:
-            pt = wintypes.POINT()
-            u.GetCursorPos(ctypes.byref(pt))
-            if self._down and abs(pt.x - self._down[0]) + abs(pt.y - self._down[1]) < 5:
+        if msg in (WM_MOUSEMOVE, WM_NCMOUSEMOVE):
+            if self._down and (wp & 0x0001):   # MK_LBUTTON
+                pt = wintypes.POINT()
+                u.GetCursorPos(ctypes.byref(pt))
+                if abs(pt.x - self._down[0]) + abs(pt.y - self._down[1]) > 8:
+                    self._down = (self._down[0], self._down[1], True)
+            if msg == WM_NCMOUSEMOVE:
+                return u.DefWindowProcW(hwnd, msg, wp, lp)
+            return 0
+        if msg in (WM_LBUTTONUP, WM_NCLBUTTONUP):
+            if self._down and not self._down[2]:
                 self._play_click_act()
             self._down = None
             return 0
-        if msg == WM_RBUTTONUP:
+        if msg in (WM_RBUTTONUP, WM_NCRBUTTONUP):
             self._menu()
             return 0
         if msg == WM_EXITSIZEMOVE:
@@ -608,11 +877,17 @@ class KleePet:
         self._proc = WNDPROC(self._on_msg)
         cls.lpfnWndProc = self._proc
         cls.hInstance = k32.GetModuleHandleW(None)
-        cls.lpszClassName = "KLEEPixelPetClass"
-        u.RegisterClassW(ctypes.byref(cls))
+        # Unique class per instance: re-registering a fixed class name silently
+        # fails on OFF->ON, leaving the new window bound to the dead instance's
+        # WndProc (visible but never animating).
+        self._cls_name = "KLEEPixelPet_%d_%x" % (os.getpid(), id(self))
+        cls.lpszClassName = self._cls_name
+        if not u.RegisterClassW(ctypes.byref(cls)):
+            _log("RegisterClassW failed: %d" % k32.GetLastError())
+            return
         self.hwnd = u.CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            "KLEEPixelPetClass", "KLEE Pixel Pet", WS_POPUP,
+            self._cls_name, "KLEE Pixel Pet", WS_POPUP,
             0, 0, self.w, self.h, None, None, cls.hInstance, None)
         if not self.hwnd:
             _log("CreateWindowExW failed")
@@ -640,9 +915,11 @@ class KleePet:
         px = max(vx, min(px, vx + vw - dw))
         py = max(vy, min(py, vy + vh - dh))
         u.SetWindowPos(self.hwnd, None, px, py, dw, dh, 0x0004)
+        self.menu = KleeMenu(self._dispatch_menu)
         self._render("idle", 0)
         u.ShowWindow(self.hwnd, 4)      # SW_SHOWNOACTIVATE
         threading.Thread(target=self._poll_loop, daemon=True).start()
+        self._play_click_act(voice=False)   # visible motion right on enable
         self.speak("greet", min_gap=0)
         u.SetTimer(self.hwnd, 1, 60, None)
         _log("pet started pid=%d voice=%s" % (os.getpid(), self.voice_ready))
@@ -656,7 +933,9 @@ class KleePet:
         self._stop.set()
         with self._voice_lock:
             if self._alias:
+                mm.mciSendStringW("stop " + self._alias, None, 0, None)
                 mm.mciSendStringW("close " + self._alias, None, 0, None)
+                _GLOBAL_ALIASES.discard(self._alias)
                 self._alias = None
         if self.hwnd:
             if u.IsWindow(self.hwnd):
@@ -670,6 +949,23 @@ class KleePet:
             if self.dib:
                 g.DeleteObject(self.dib)
             g.DeleteDC(self.hdc)
+        if self._cls_name:
+            try:
+                u.UnregisterClassW(self._cls_name, k32.GetModuleHandleW(None))
+            except Exception:
+                pass
+            self._cls_name = None
+        if self.menu:
+            try:
+                u.DestroyWindow(self.menu.hwnd)
+                g.SelectObject(self.menu.hdc, self.menu.old_bmp)
+                g.DeleteObject(self.menu.dib)
+                g.DeleteObject(self.menu.font)
+                g.DeleteDC(self.menu.hdc)
+                u.UnregisterClassW(self.menu._cls, k32.GetModuleHandleW(None))
+            except Exception:
+                pass
+            self.menu = None
         _log("pet stopped")
 
 
