@@ -49,6 +49,14 @@ def scrub(text, limit=0):
     return s
 
 
+def _window_geometry():
+    try:
+        import winframe
+        return winframe.geometry_info()
+    except Exception:
+        return ""
+
+
 def _windows_version():
     try:
         import winreg
@@ -207,6 +215,7 @@ def collect_report(mgr=None, note="", include_selftest=True, include_link=False,
         "- 显示：缩放 %s · 主屏 %s · 虚拟屏 %s" % (scale, scr, virt),
         "- 网络：系统代理 %s · 域名解析 %s（进程内 IPv4 优先补丁已启用）" % (
             _proxy_flag(), _dns_families()),
+        _window_geometry() or "- 窗口：不可用",
         "- 自检：%s" % ("随报告运行" if include_selftest else "跳过"),
         "",
         "### 自检结果",

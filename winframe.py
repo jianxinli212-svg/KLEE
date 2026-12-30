@@ -65,6 +65,11 @@ u.RegisterWindowMessageW.restype = ctypes.c_uint
 g.DeleteObject.argtypes = [P]
 s.Shell_NotifyIconW.argtypes = [ctypes.c_uint, P]
 dw.DwmSetWindowAttribute.argtypes = [P, ctypes.c_uint, P, ctypes.c_uint]
+u.WindowFromPoint.argtypes = [wintypes.POINT]
+u.WindowFromPoint.restype = P
+u.GetAncestor.argtypes = [P, wintypes.UINT]
+u.GetAncestor.restype = P
+dw.DwmGetWindowAttribute.argtypes = [P, ctypes.c_uint, P, ctypes.c_uint]
 
 # --- constants --------------------------------------------------------------
 GWL_STYLE = -16
@@ -544,7 +549,8 @@ def round_corners(hwnd, radius=None):
 CAPTION_H = 30          # Chromium custom-frame caption height @96dpi
 CORNER_DIAM = 32        # rounded corner diameter (px, DPI-scaled at apply time)
 _lock = threading.RLock()
-_state = {"hwnd": None, "adopted": None, "maxed": None, "restore": None, "dragging": False}
+_state = {"hwnd": None, "adopted": None, "maxed": None, "restore": None,
+          "dragging": False, "region_bias": 0, "top_misses": 0}
 _DEBUG = bool(os.environ.get("KLEE_WINLOG"))
 
 
@@ -698,8 +704,11 @@ def _apply_region(hwnd):
         right, bottom = ww - rb, wh - bb
         if right - l < 120 or bottom - t < 120:
             return False
+        # Some DWM/Win11 builds offset SetWindowRgn's origin from GetWindowRect by
+        # the invisible resize border; _top_hit_ok() calibrates this bias at runtime.
+        bias = int(_state.get("region_bias") or 0)
         diam = 0 if _state.get("maxed") == hwnd else int(round(CORNER_DIAM * _dpi_scale(hwnd)))
-        region = g.CreateRoundRectRgn(l, t, right, bottom, diam, diam)
+        region = g.CreateRoundRectRgn(l, max(0, t - bias), right, bottom, diam, diam)
         if not region:
             return False
         if not u.SetWindowRgn(hwnd, region, True):
@@ -717,6 +726,85 @@ def _apply_region(hwnd):
         return True
     except Exception:
         return False
+
+
+def _top_hit_ok(hwnd):
+    """True when a point 2px inside the top edge of the visible page actually
+    hits our window (i.e. no click-through strip above the Klee top bar)."""
+    try:
+        vx, vy, vw, vh = _visible_rect(hwnd)
+        if vw < 200 or vh < 200:
+            return True
+        hit = u.WindowFromPoint(wintypes.POINT(vx + vw // 2, vy + 2))
+        if not hit:
+            return False
+        root = u.GetAncestor(hit, 2) or hit  # GA_ROOT
+        if root == hwnd or hit == hwnd:
+            return True
+        # An unrelated always-on-top overlay above our window isn't a strip.
+        ex = u.GetWindowLongW(root, GWL_EXSTYLE) & 0xFFFFFFFF
+        if ex & 0x00000008:  # WS_EX_TOPMOST
+            return True
+    except Exception:
+        return True
+    return False
+
+
+def verify_and_heal(hwnd):
+    """Runtime self-check for click-through strips (Win10/Win11/DWM variants).
+
+    If the top edge of the visible page repeatedly fails WindowFromPoint while
+    KLEE is the foreground window, nudge the window region upward in 2px steps
+    (max 20px) until the top edge belongs to us again.  On systems that already
+    align correctly this is a no-op.
+    """
+    try:
+        if not hwnd or _state.get("dragging") or u.IsIconic(hwnd):
+            return False
+        if u.GetForegroundWindow() != hwnd:
+            _state["top_misses"] = 0
+            return False
+        if _top_hit_ok(hwnd):
+            _state["top_misses"] = 0
+            return False
+        misses = int(_state.get("top_misses") or 0) + 1
+        _state["top_misses"] = misses
+        bias = int(_state.get("region_bias") or 0)
+        if misses >= 3 and bias < 20:
+            _state["region_bias"] = bias + 2
+            _state["top_misses"] = 0
+            _log("top-edge click-through detected -> region bias +2 (total %d)" %
+                 _state["region_bias"])
+            _apply_region(hwnd)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def geometry_info():
+    """Allowlisted window geometry facts for the diagnostic report (no PII)."""
+    try:
+        hwnd = _hwnd()
+        if not hwnd:
+            return "- 窗口：未找到主窗口"
+        r, c, cl, ct = _metrics(hwnd)
+        l, t, rb, bb = _insets(hwnd)
+        vx, vy, vw, vh = _visible_rect(hwnd)
+        if u.IsIconic(hwnd) or vw < 200 or vh < 200:
+            return "- 窗口：已最小化 · 标题栏内偏移 %dpx · 区域补偿 %dpx" % (
+                t, int(_state.get("region_bias") or 0))
+        ext = wintypes.RECT()
+        extended = ""
+        if dw.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(ext), ctypes.sizeof(ext)) == 0:
+            dx, dy = ext.left - r.left, ext.top - r.top
+            if dx or dy:
+                extended = " · DWM 边框偏移 (%d,%d)" % (dx, dy)
+        return ("- 窗口：标题栏内偏移 %dpx · 可见区域 %dx%d · 区域补偿 %dpx · 顶边命中 %s%s"
+                % (t, vw, vh, int(_state.get("region_bias") or 0),
+                   "OK" if _top_hit_ok(hwnd) else "穿透", extended))
+    except Exception as e:
+        return "- 窗口：几何读取失败 (%s)" % type(e).__name__
 
 
 def _adopt(hwnd):
@@ -1066,6 +1154,8 @@ def start(icon_path, on_open, on_exit, on_notify_click=None, balloon_icon=None, 
                         _state["adopted"] = hwnd
                         _state["maxed"] = None
                         _state["restore"] = None
+                        _state["region_bias"] = 0
+                        _state["top_misses"] = 0
                         was_max = _adopt(hwnd)
                         last = None
                         last_insets = _insets(hwnd)
@@ -1111,6 +1201,7 @@ def start(icon_path, on_open, on_exit, on_notify_click=None, balloon_icon=None, 
                             _log("size change %s -> %s at (%d,%d)" % (last, size, r.left, r.top))
                             last = size
                             _apply_region(hwnd)
+                        verify_and_heal(hwnd)
 
                     # remember the visible page bounds (debounced ~0.7s), never the
                     # raw HWND rect: caption height can differ across builds/OS.
