@@ -5,7 +5,7 @@
 **粘贴分享链接 → 勾选文件 → 多直链并行下载** ⚡
 免登录 · 免解析站 · 不限文件大小 · 单文件 exe 免安装 · 全免费
 
-![KLEE](https://img.shields.io/badge/version-v1.14.0-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
+![KLEE](https://img.shields.io/badge/version-v1.14.1-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
 
 > 「锵锵——下载完成！」 🎀 可莉陪你把每一份分享稳稳下完 ~
 
@@ -234,6 +234,12 @@
 | `.github/workflows/release.yml` | push 标签自动构建发布的 CI |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png / **tutorial.mp4 内置演示视频**） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.14.1 更新（修复顶部穿透层残留 + 新手教程 JS 报错）
+
+- **顶部穿透层彻底修复**（Issue #2）：窗口保存/恢复改为「可见页面矩形」而非原始 HWND 矩形；进入窗口时统一按当前 Chromium 标题栏内偏移抬升窗口，升级后自动纠正旧版残留的错误坐标；运行中标题栏几何变化会自动平移补偿，不再出现顶部 30px 可点穿桌面的空白条
+- **修复新手教程 `DOMTokenList.add` 报错**：同一步切换时不再传入空字符串 class token，消除 `Uncaught SyntaxError`
+- 同步补齐 exe 版本资源 `filevers/prodvers` 到 1.14.1
 
 ## v1.14.0 更新（批量操作 + 完成合并 + Win11 标题栏修复）
 

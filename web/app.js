@@ -1204,7 +1204,7 @@ function renderUpdateStatus(s) {
   els.updBarFill.style.width = Math.round((s.progress || 0) * 100) + '%';
   els.updNotes.hidden = !(s.available && s.notes);
   if (s.available && s.notes) els.updNotes.textContent = s.notes;
-  const cur = 'v' + (s.current || '1.14.0');
+  const cur = 'v' + (s.current || '1.14.1');
   // keep every on-screen version label in sync with the running exe
   const verEl = $('statVer');
   if (verEl) verEl.textContent = cur;
@@ -2073,7 +2073,10 @@ function setTutStep(i) {
   els.tutSlides.querySelectorAll('.tut-slide').forEach((s, idx) => {
     s.hidden = idx !== tutStep;
     s.classList.remove('from-left', 'from-right');
-    if (!s.hidden) s.classList.add(idx > prevStep ? 'from-right' : (idx < prevStep ? 'from-left' : ''));
+    if (!s.hidden) {
+      const dir = idx > prevStep ? 'from-right' : (idx < prevStep ? 'from-left' : '');
+      if (dir) s.classList.add(dir);
+    }
   });
   els.tutDots.innerHTML = tabs.map((_, idx) =>
     '<button type="button" class="tut-dot' + (idx === tutStep ? ' active' : '') + '" data-dot="' + idx + '" tabindex="-1"></button>'

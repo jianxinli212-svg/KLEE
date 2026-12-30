@@ -634,14 +634,20 @@ def _content_offset(hwnd):
             if buf.value == "Chrome_RenderWidgetHostHWND":
                 cr = wintypes.RECT()
                 if u.GetWindowRect(ch, ctypes.byref(cr)):
-                    found.append(cr)
+                    found.append((0, cr))
+            elif buf.value.startswith("Chrome_"):
+                cr = wintypes.RECT()
+                if u.GetWindowRect(ch, ctypes.byref(cr)):
+                    cw, chh = cr.right - cr.left, cr.bottom - cr.top
+                    if cw >= 400 and chh >= 300:
+                        found.append((1, cr))
             return True
 
         cb_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         keep = cb_type(cb)
         u.EnumChildWindows(hwnd, keep, 0)
-        if found:
-            cr = found[0]
+        found.sort(key=lambda item: item[0])
+        for _, cr in found:
             l, t = cr.left - wr.left, cr.top - wr.top
             w, h = cr.right - cr.left, cr.bottom - cr.top
             if 0 <= l <= 40 and 0 <= t <= 120 and w >= 400 and h >= 300:
@@ -651,20 +657,49 @@ def _content_offset(hwnd):
     return None
 
 
+def _insets(hwnd):
+    """(left, top, right_border, bottom_border) of the real web content inside
+    GetWindowRect(hwnd).  Used by both the clipped region and window placement so
+    the two can never disagree about where the top caption strip is."""
+    r, c, cl, ct = _metrics(hwnd)
+    ww, wh = r.right - r.left, r.bottom - r.top
+    co = _content_offset(hwnd)
+    if co:
+        l, t, cw, ch = co
+        return l, t, max(0, ww - l - cw), max(0, wh - t - ch)
+    cap = _cap(hwnd)
+    return cl, ct + cap, max(0, ww - cl - c.right), max(0, wh - ct - c.bottom)
+
+
+def _visible_rect(hwnd):
+    """Screen rect of the actual KLEE page surface (excluding Chromium's caption)."""
+    r, c, _l, _t = _metrics(hwnd)
+    l, t, rb, bb = _insets(hwnd)
+    return (r.left + l, r.top + t,
+            (r.right - r.left) - l - rb, (r.bottom - r.top) - t - bb)
+
+
+def _place_visible(hwnd, x, y, w, h):
+    """Position/size the HWND so the visible page lands at (x, y, w, h)."""
+    l, t, rb, bb = _insets(hwnd)
+    u.SetWindowPos(hwnd, None, int(x - l), int(y - t),
+                   int(w + l + rb), int(h + t + bb),
+                   SWP_NOZORDER | SWP_NOACTIVATE)
+
+
 def _apply_region(hwnd):
     """Clip to Chromium's real content surface, with rounded corners."""
     try:
-        r, c, l, t = _metrics(hwnd)
+        r, c, _cl, _ct = _metrics(hwnd)
         if c.right < 120 or c.bottom < 120:
             return False
-        co = _content_offset(hwnd)
-        if co:
-            l, t, cw, ch = co
-        else:
-            cw, ch = c.right, c.bottom - _cap(hwnd)
-            t = t + _cap(hwnd)
+        l, t, rb, bb = _insets(hwnd)
+        ww, wh = r.right - r.left, r.bottom - r.top
+        right, bottom = ww - rb, wh - bb
+        if right - l < 120 or bottom - t < 120:
+            return False
         diam = 0 if _state.get("maxed") == hwnd else int(round(CORNER_DIAM * _dpi_scale(hwnd)))
-        region = g.CreateRoundRectRgn(l, t, l + cw, t + ch, diam, diam)
+        region = g.CreateRoundRectRgn(l, t, right, bottom, diam, diam)
         if not region:
             return False
         if not u.SetWindowRgn(hwnd, region, True):
@@ -685,21 +720,20 @@ def _apply_region(hwnd):
 
 
 def _adopt(hwnd):
-    """First sight: place the window at the remembered bounds (or lift it up by
-    one caption height), then apply the clipped region.
+    """First sight: place the window from the remembered *visible* page rect,
+    lifting it by the current caption inset so the clipped strip stays off-screen.
     Returns True if the remembered state was maximized."""
-    r, c, l, t = _metrics(hwnd)
-    co = _content_offset(hwnd)
-    cap = co[1] if co else _cap(hwnd)
+    r, c, _l, _t = _metrics(hwnd)
+    l, t, rb, bb = _insets(hwnd)
     saved = _load_win_state()
     rect = None
     if saved and isinstance(saved.get("rect"), (list, tuple)) and len(saved["rect"]) == 4:
         try:
             x, y, w, h = [int(v) for v in saved["rect"]]
-            # Older builds ran DPI-unaware, so their saved rect was in
-            # virtualized (logical) pixels.  We are per-monitor DPI aware now:
-            # scale those legacy values up to physical pixels once.
-            if saved.get("v") != 2:
+            # Legacy v<=2 stored the HWND rect.  Treat its top-left as the desired
+            # visible page origin: any old caption mismatch is corrected on upgrade
+            # instead of being frozen into the new saved state.
+            if saved.get("v") not in (2, 3):
                 try:
                     k = _dpi_scale(hwnd) or 1.0
                     if k != 1.0:
@@ -710,19 +744,20 @@ def _adopt(hwnd):
                 vx, vy = u.GetSystemMetrics(76), u.GetSystemMetrics(77)
                 vw, vh = u.GetSystemMetrics(78), u.GetSystemMetrics(79)
                 # keep a normal (non-maximized) window inside 95% of the
-                # work area so a stale full-screen rect can't blow up on launch
+                # virtual screen so a stale full-screen rect can't blow up
                 w = max(600, min(w, int(vw * 0.95)))
                 h = max(400, min(h, int(vh * 0.95)))
                 x = max(vx, min(x, vx + vw - max(240, w // 2)))
-                y = max(vy - cap, min(y, vy + vh - 160))
+                y = max(vy, min(y, vy + vh - 160))
                 rect = (x, y, w, h)
         except Exception:
             rect = None
     if rect:
-        u.SetWindowPos(hwnd, None, rect[0], rect[1], rect[2], rect[3],
-                       SWP_NOZORDER | SWP_NOACTIVATE)
+        _place_visible(hwnd, rect[0], rect[1], rect[2], rect[3])
     else:
-        u.SetWindowPos(hwnd, None, r.left, r.top - cap, 0, 0,
+        # No remembered bounds: lift the raw app window so its page starts at
+        # the original window top (the hidden caption sits above it).
+        u.SetWindowPos(hwnd, None, r.left, r.top - t, 0, 0,
                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
     _apply_region(hwnd)
     return bool(rect and saved.get("maxed"))
@@ -799,28 +834,20 @@ def win_toggle_max():
     u.SetForegroundWindow(hwnd)
     with _lock:
         r, c, l, t = _metrics(hwnd)
-        co = _content_offset(hwnd)
-        cap = co[1] if co else _cap(hwnd)
-        _log("toggle_max enter maxed=%s rect=%s" % (_state.get("maxed") == hwnd, (r.left, r.top, r.right - r.left, r.bottom - r.top)))
+        vis = _visible_rect(hwnd)
+        _log("toggle_max enter maxed=%s rect=%s vis=%s" % (
+            _state.get("maxed") == hwnd, (r.left, r.top, r.right - r.left, r.bottom - r.top), vis))
         if _state.get("maxed") == hwnd:
-            x, y, w, h = _state.get("restore") or (r.left, r.top, r.right - r.left, r.bottom - r.top)
+            x, y, w, h = _state.get("restore") or vis
             _state["maxed"] = None
-            u.SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)
+            _place_visible(hwnd, x, y, w, h)
         else:
             wa = _work_area(hwnd)
             if wa is None:
                 wa = r
-            ww, wh = r.right - r.left, r.bottom - r.top
-            right_b = ww - l - c.right
-            bottom_b = wh - t - c.bottom
-            _state["restore"] = (r.left, r.top, ww, wh)
+            _state["restore"] = vis
             _state["maxed"] = hwnd
-            u.SetWindowPos(hwnd, None,
-                           wa.left - l,
-                           wa.top - cap,
-                           (wa.right - wa.left) + l + right_b,
-                           (wa.bottom - wa.top) + cap + bottom_b,
-                           SWP_NOZORDER | SWP_NOACTIVATE)
+            _place_visible(hwnd, wa.left, wa.top, wa.right - wa.left, wa.bottom - wa.top)
         _apply_region(hwnd)
     return True
 
@@ -1023,6 +1050,7 @@ def start(icon_path, on_open, on_exit, on_notify_click=None, balloon_icon=None, 
     """Start background threads: frame decoration + system tray + Klee popup."""
     def frame_watcher():
         last = None   # (w, h) of the last applied layout
+        last_insets = None
         pending_key = None
         pending_since = 0.0
         saved_key = None
@@ -1040,6 +1068,7 @@ def start(icon_path, on_open, on_exit, on_notify_click=None, balloon_icon=None, 
                         _state["restore"] = None
                         was_max = _adopt(hwnd)
                         last = None
+                        last_insets = _insets(hwnd)
                         pending_key = None
                         time.sleep(0.2)
                         _apply_region(hwnd)
@@ -1047,6 +1076,7 @@ def start(icon_path, on_open, on_exit, on_notify_click=None, balloon_icon=None, 
                             win_toggle_max()
                             time.sleep(0.15)
                             _apply_region(hwnd)
+                            last_insets = _insets(hwnd)
                     elif zoomed and _state.get("maxed") != hwnd:
                         # system maximize (Win+Up / Aero snap / taskbar menu):
                         # undo it and switch to the clipped fake maximize
@@ -1056,36 +1086,54 @@ def start(icon_path, on_open, on_exit, on_notify_click=None, balloon_icon=None, 
                             _state["maxed"] = None
                         win_toggle_max()
                         last = None
+                        last_insets = _insets(hwnd)
                         pending_key = None
                         time.sleep(0.15)
                         _apply_region(hwnd)
                     else:
+                        ins = _insets(hwnd)
+                        if last_insets is not None and ins != last_insets and not _state.get("dragging"):
+                            # Chromium's caption/render-widget geometry settled (or
+                            # DPI/OS changed): translate the HWND so the visible page
+                            # stays put instead of exposing a click-through strip.
+                            _log("insets change %s -> %s at (%d,%d)" % (last_insets, ins, r.left, r.top))
+                            u.SetWindowPos(hwnd, None,
+                                           r.left + last_insets[0] - ins[0],
+                                           r.top + last_insets[1] - ins[1], 0, 0,
+                                           SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+                            last_insets = ins
+                            _apply_region(hwnd)
+                            last = None
+                        elif ins != last_insets:
+                            last_insets = ins
                         size = (r.right - r.left, r.bottom - r.top)
                         if size != last:
                             _log("size change %s -> %s at (%d,%d)" % (last, size, r.left, r.top))
                             last = size
                             _apply_region(hwnd)
 
-                    # remember window bounds (debounced: only once the rect has been stable ~0.7s)
+                    # remember the visible page bounds (debounced ~0.7s), never the
+                    # raw HWND rect: caption height can differ across builds/OS.
                     if not u.IsIconic(hwnd) and (r.right - r.left) >= 600 and (r.bottom - r.top) >= 400:
                         maxed_now = _state.get("maxed") == hwnd
-                        cur = (r.left, r.top, r.right - r.left, r.bottom - r.top)
+                        vis = _visible_rect(hwnd)
                         if maxed_now:
-                            restore = tuple(_state.get("restore") or cur)
+                            restore = tuple(_state.get("restore") or vis)
                             key = (True, restore)
                         else:
-                            key = (False, cur)
+                            key = (False, vis)
                         if key != pending_key:
                             pending_key = key
                             pending_since = time.time()
                         elif key != saved_key and (time.time() - pending_since) >= 0.7:
                             saved_key = key
                             if key[0]:
-                                _save_win_state({"v": 2, "maxed": True, "rect": list(key[1])})
+                                _save_win_state({"v": 3, "maxed": True, "rect": list(key[1])})
                             else:
-                                _save_win_state({"v": 2, "maxed": False, "rect": list(cur)})
+                                _save_win_state({"v": 3, "maxed": False, "rect": list(vis)})
                 else:
                     last = None
+                    last_insets = None
             except Exception:
                 pass
             time.sleep(0.4)
