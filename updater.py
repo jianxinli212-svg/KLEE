@@ -27,9 +27,10 @@ import urllib.request
 DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.dirname(os.path.abspath(__file__)), "KLEE")
 STATE_PATH = os.path.join(DATA_DIR, "update.json")
 
-VERSION = "1.15.5"
+VERSION = "1.15.6"
 REPO = "jianxinli212-svg/KLEE"
 LATEST_API = "https://api.github.com/repos/%s/releases/latest" % REPO
+RELEASES_API = "https://api.github.com/repos/%s/releases?per_page=30" % REPO
 ASSET_NAME = "KLEE.exe"
 UA = "KLEE-updater/%s" % VERSION
 
@@ -57,6 +58,7 @@ STATE = {
 }
 _LOCK = threading.RLock()
 _CACHE = {"ts": 0.0, "result": None}
+_RELEASES_CACHE = {"ts": 0.0, "list": None}
 _UNVERIFIED = False   # flipped once if this machine's MITM proxy breaks cert verification
 
 
@@ -159,18 +161,116 @@ def check_update(force=False, current=VERSION):
     return status()
 
 
+def _release_to_info(rel):
+    """Normalise one GitHub release object to the shape the installer needs."""
+    tag = str(rel.get("tag_name") or "")
+    mt = re.search(r"v?(\d+\.\d+\.\d+)", tag)
+    mn = re.search(r"v?(\d+\.\d+\.\d+)", str(rel.get("name") or ""))
+    ver = ("v" + (mt or mn).group(1)) if (mt or mn) else tag
+    asset_url, asset_size, asset_sha = "", 0, ""
+    for a in (rel.get("assets") or []):
+        if a.get("name") == ASSET_NAME:
+            asset_url = a.get("browser_download_url") or ""
+            asset_size = int(a.get("size") or 0)
+            d = str(a.get("digest") or "")
+            if d.lower().startswith("sha256:"):
+                asset_sha = d.split(":", 1)[1].strip().lower()
+            break
+    return {
+        "tag": tag,
+        "version": ver,
+        "latest": ver,
+        "name": str(rel.get("name") or tag),
+        "notes": str(rel.get("body") or "")[:1500],
+        "published_at": str(rel.get("published_at") or ""),
+        "release_url": str(rel.get("html_url") or ""),
+        "asset_url": asset_url,
+        "asset_size": asset_size,
+        "asset_sha256": asset_sha,
+        "prerelease": bool(rel.get("prerelease")),
+    }
+
+
+def list_releases(force=False, current=None):
+    """Return every published release (newest first) so the UI can offer
+    installing an older version when the latest one misbehaves."""
+    current = current or VERSION
+    now = time.time()
+    rels = None
+    with _LOCK:
+        if not force and _RELEASES_CACHE["list"] and now - _RELEASES_CACHE["ts"] < CHECK_CACHE_SEC:
+            rels = list(_RELEASES_CACHE["list"])
+    if rels is None:
+        req = urllib.request.Request(RELEASES_API, headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": UA,
+        })
+        with _urlopen(req, timeout=15) as r:
+            raw = json.loads(r.read().decode("utf-8", "replace"))
+        rels = []
+        for rel in raw or []:
+            if rel.get("draft"):
+                continue
+            info = _release_to_info(rel)
+            if not re.search(r"\d+\.\d+\.\d+", info["version"]):
+                continue
+            rels.append(info)
+        rels.sort(key=lambda x: version_tuple(x["version"]), reverse=True)
+        with _LOCK:
+            _RELEASES_CACHE["ts"] = now
+            _RELEASES_CACHE["list"] = rels
+    cur_t = version_tuple(current)
+    out = []
+    for info in rels:
+        it = dict(info)
+        vt = version_tuple(info["version"])
+        it["is_current"] = (vt == cur_t)
+        it["is_newer"] = (vt > cur_t)
+        out.append(it)
+    return {"ok": True, "current": current, "releases": out, "error": ""}
+
+
+def release_info(tag, force=False):
+    """Look up one release by tag (or bare version string) for install/rollback."""
+    want = str(tag or "").strip()
+    if not want:
+        raise RuntimeError("未指定版本")
+    wt = version_tuple(want)
+    for attempt in range(2):
+        res = list_releases(force=force or attempt == 1)
+        for it in res["releases"]:
+            if it["tag"] == want or (wt != (0, 0, 0) and version_tuple(it["version"]) == wt):
+                return dict(it)
+    raise RuntimeError("未找到版本 %s（可能已被作者移除）" % want)
+
+
+def note_target(info):
+    """Point the status block at the release currently being downloaded,
+    so the UI progress line names the right version (works for rollbacks too)."""
+    ver = str(info.get("version") or info.get("latest") or "").strip()
+    if ver and not ver.startswith("v"):
+        ver = "v" + ver
+    with _LOCK:
+        if ver:
+            STATE["latest"] = ver
+        if info.get("tag"):
+            STATE["tag"] = str(info.get("tag"))
+        if info.get("notes"):
+            STATE["notes"] = str(info.get("notes"))
+        STATE["error"] = ""
+
+
 def _exe_path():
     return os.path.abspath(sys.executable) if getattr(sys, "frozen", False) else ""
 
 
 def download_update(info=None, on_progress=None):
-    """Download the published KLEE.exe to <exe>.new with size and PE-header validation."""
+    """Download the published KLEE.exe of `info` (latest or a chosen older
+    release for rollback) to <exe>.new with size and PE-header validation."""
     info = info or check_update()
-    if not info.get("available"):
-        raise RuntimeError("已经是最新版本")
     url = info.get("asset_url") or ""
     if not url:
-        raise RuntimeError("Release 缺少 KLEE.exe 资产")
+        raise RuntimeError("该版本缺少 KLEE.exe 资产，无法安装")
     exe = _exe_path()
     if not exe:
         raise RuntimeError("源码运行不支持自动替换，请手动更新源码")

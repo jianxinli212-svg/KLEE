@@ -321,15 +321,23 @@
         <div class="ext-row">
           <span class="switch-text">
             <span class="field-label">版本更新</span>
-            <span class="field-sub" id="updText">当前 v1.15.5</span>
+            <span class="field-sub" id="updText">当前 v1.15.6</span>
           </span>
           <span class="row-right">
             <button class="btn-ghost btn-sm" id="checkUpdBtn" type="button">检查更新</button>
+            <button class="btn-ghost btn-sm" id="updVerBtn" type="button">版本选择 ▾</button>
             <button class="btn-primary btn-sm" id="installUpdBtn" type="button" hidden>立即更新</button>
           </span>
         </div>
         <div class="upd-bar" id="updBar" hidden><i id="updBarFill"></i></div>
         <div class="upd-notes" id="updNotes" hidden></div>
+        <div class="upd-vers" id="updVers" hidden>
+          <div class="upd-vers-head">
+            <span>版本选择 · 新版本不好用可回退旧版，每个版本后面是更新事项</span>
+            <button class="btn-ghost btn-sm" id="updVersRefresh" type="button">刷新</button>
+          </div>
+          <div class="upd-vers-list" id="updVersList"></div>
+        </div>
       </div>
       <label class="switch-row">
         <span class="switch-text">

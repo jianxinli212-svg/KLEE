@@ -72,6 +72,8 @@ const els = {
   updBadge: $('updBadge'), updText: $('updText'), checkUpdBtn: $('checkUpdBtn'),
   installUpdBtn: $('installUpdBtn'), updBar: $('updBar'), updBarFill: $('updBarFill'),
   updNotes: $('updNotes'),
+  updVerBtn: $('updVerBtn'), updVers: $('updVers'), updVersList: $('updVersList'),
+  updVersRefresh: $('updVersRefresh'),
   helpBtn: $('helpBtn'), helpFromSettingsBtn: $('helpFromSettingsBtn'),
   feedbackBtn: $('feedbackBtn'), feedbackMask: $('feedbackMask'), feedbackClose: $('feedbackClose'),
   openFeedbackFromSettingsBtn: $('openFeedbackFromSettingsBtn'),
@@ -1240,7 +1242,7 @@ function renderUpdateStatus(s) {
   els.updBarFill.style.width = Math.round((s.progress || 0) * 100) + '%';
   els.updNotes.hidden = !(s.available && s.notes);
   if (s.available && s.notes) els.updNotes.textContent = s.notes;
-  const cur = 'v' + (s.current || '1.15.5');
+  const cur = 'v' + (s.current || '1.15.6');
   // keep every on-screen version label in sync with the running exe
   const verEl = $('statVer');
   if (verEl) verEl.textContent = cur;
@@ -1339,6 +1341,136 @@ els.installUpdBtn.addEventListener('click', async () => {
     toast('更新启动失败', 'err');
   }
 });
+
+/* ---------- 版本选择（安装指定版本 / 回退旧版） ---------- */
+let updVersLoaded = false;
+
+function cleanReleaseNotes(md, maxLen) {
+  const lines = String(md || '').replace(/\r/g, '').split('\n')
+    .map(l => l.replace(/^#{1,6}\s*/, '').replace(/\*\*|__|`/g, '').trim())
+    .filter(l => l && !/^sha256\b/i.test(l));
+  let out = lines.join('\n');
+  if (maxLen && out.length > maxLen) {
+    const cut = out.slice(0, maxLen);
+    const nl = cut.lastIndexOf('\n');
+    out = (nl > maxLen * 0.5 ? cut.slice(0, nl) : cut.replace(/\s+\S*$/, '')) + '…';
+  }
+  return out;
+}
+
+function renderVersionList(data) {
+  const list = els.updVersList;
+  list.textContent = '';
+  const items = data.releases || [];
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'upd-ver-empty';
+    empty.textContent = '没有可用的历史版本';
+    list.appendChild(empty);
+    return;
+  }
+  items.forEach((it) => {
+    const row = document.createElement('div');
+    row.className = 'upd-ver' + (it.is_current ? ' is-cur' : '');
+    const head = document.createElement('div');
+    head.className = 'upd-ver-head';
+    const ver = document.createElement('b');
+    ver.textContent = it.version || it.tag || '';
+    head.appendChild(ver);
+    const tag = document.createElement('span');
+    tag.className = 'upd-ver-tag ' + (it.is_current ? 'cur' : (it.is_newer ? 'new' : 'old'));
+    tag.textContent = it.is_current ? '当前' : (it.is_newer ? '较新' : '旧版');
+    head.appendChild(tag);
+    const date = document.createElement('span');
+    date.className = 'upd-ver-date';
+    date.textContent = String(it.published_at || '').slice(0, 10);
+    head.appendChild(date);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn-ghost btn-sm upd-ver-go';
+    if (it.is_current) {
+      btn.textContent = '当前版本';
+      btn.disabled = true;
+    } else if (!data.can_install) {
+      btn.textContent = '需 exe 版';
+      btn.disabled = true;
+      btn.title = '源码运行不支持自替换';
+    } else if (!it.asset_url) {
+      btn.textContent = '无安装包';
+      btn.disabled = true;
+    } else {
+      btn.textContent = it.is_newer ? '安装此版本' : '回退到此版本';
+      btn.addEventListener('click', () => installRelease(it, btn));
+    }
+    head.appendChild(btn);
+    const notes = document.createElement('div');
+    notes.className = 'upd-ver-notes';
+    notes.textContent = cleanReleaseNotes(it.notes, 260) || '（该版本未填写更新说明）';
+    row.appendChild(head);
+    row.appendChild(notes);
+    list.appendChild(row);
+  });
+}
+
+async function loadVersionList(force) {
+  els.updVersList.textContent = '';
+  const loading = document.createElement('div');
+  loading.className = 'upd-ver-empty';
+  loading.textContent = '正在获取 GitHub 版本列表…';
+  els.updVersList.appendChild(loading);
+  try {
+    const r = await fetch('/api/update/releases' + (force ? '?force=1' : ''));
+    const data = await r.json();
+    if (data.ok === false) {
+      els.updVersList.textContent = '';
+      const err = document.createElement('div');
+      err.className = 'upd-ver-empty';
+      err.textContent = data.error || '版本列表获取失败';
+      els.updVersList.appendChild(err);
+      if (force) toast(data.error || '版本列表获取失败', 'err');
+      return;
+    }
+    updVersLoaded = true;
+    renderVersionList(data);
+  } catch (_) {
+    els.updVersList.textContent = '';
+    const err = document.createElement('div');
+    err.className = 'upd-ver-empty';
+    err.textContent = '版本列表获取失败，请检查网络后重试';
+    els.updVersList.appendChild(err);
+  }
+}
+
+async function installRelease(it, btn) {
+  const target = it.version || it.tag || '';
+  if (!it.is_newer && !confirm('确定回退到 ' + target + ' 吗？当前版本将被替换，下载目录与任务不受影响。')) return;
+  btn.disabled = true;
+  toast((it.is_newer ? '正在下载 ' : '正在回退到 ') + target + '，完成后会自动重启…', 'ok');
+  try {
+    const r = await fetch('/api/update/install', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tag: it.tag || target })
+    });
+    const j = await r.json();
+    if (!j.ok) {
+      btn.disabled = false;
+      toast(j.error || '安装失败', 'err');
+      return;
+    }
+    refreshUpdateStatus();
+  } catch (_) {
+    btn.disabled = false;
+    toast('安装请求失败', 'err');
+  }
+}
+
+els.updVerBtn.addEventListener('click', () => {
+  const show = els.updVers.hidden;
+  els.updVers.hidden = !show;
+  els.updVerBtn.textContent = show ? '版本选择 ▴' : '版本选择 ▾';
+  if (show && !updVersLoaded) loadVersionList(false);
+});
+els.updVersRefresh.addEventListener('click', () => loadVersionList(true));
 
 els.quitBtn.addEventListener('click', openQuitDialog);
 

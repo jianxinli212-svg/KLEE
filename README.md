@@ -5,7 +5,7 @@
 **粘贴分享链接 → 勾选文件 → 多直链并行下载** ⚡
 免登录 · 免解析站 · 不限文件大小 · 单文件 exe 免安装 · 全免费
 
-![KLEE](https://img.shields.io/badge/version-v1.15.5-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
+![KLEE](https://img.shields.io/badge/version-v1.15.6-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
 
 > 「锵锵——下载完成！」 🎀 可莉陪你把每一份分享稳稳下完 ~
 
@@ -235,6 +235,14 @@
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png / **tutorial.mp4 内置演示视频**） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
 
+## v1.15.6 更新（版本选择：新版本不好用可回退旧版）
+
+- **版本选择**：设置 → 版本更新里新增「版本选择 ▾」按钮，展开 GitHub 上全部历史版本列表
+- 每个版本号后面直接列出该版本的更新事项，并标注「当前 / 较新 / 旧版」与发布日期
+- 新版本不好用时点「回退到此版本」即可装回旧版（回退前会二次确认）；任意历史版本也可以点安装
+- 下载同样走 sha256 校验 + 自动替换重启，回退与升级流程一致（`/api/update/releases` 列出全部 Release，`/api/update/install` 支持 `tag` 指定版本）
+- 桌宠展示改用 **GIF 动图**：README 里不用下载点开就能直接看全套动作循环播放
+
 ## v1.15.5 更新（桌宠并入稳定性收口）
 
 - **设置开关**：点一下立即生效、默认关闭、弹窗互斥（不再被新手教程盖住）
@@ -266,7 +274,7 @@
 
 ## v1.15.0 更新（像素桌宠 · 测试功能）
 
-![KLEE 像素桌宠](docs/images/klee-pet-poster.png)
+![KLEE 像素桌宠 · 全套动作预览](docs/images/klee-pet-preview.gif)
 
 - **Q 版像素可莉桌宠**（**测试功能，默认关闭**）：设置 → 「🌸 像素桌宠（测试功能）」打开即可，桌面右下角出现会动的像素可莉
 - **19 套动作 / 298 帧**：待机、眨眼、走跑、侧跑、跳跃、庆祝、打瞌睡、被拖拽、说话（自带像素气泡）、嘟嘟可、蹦蹦炸弹、旋转四叶草、挥手、打哈欠、蹲禁闭室（扒栏杆/掉眼泪/跺脚）
@@ -274,7 +282,7 @@
 - **交互**：点一下随机播一个动作；拖动换位置并记住坐标（支持多屏）；右键菜单「打开 KLEE / 可莉说一句 / 静音 / 复位位置 / 退出桌宠」
 - **官方语音**：内置 71 条可莉官方中文语音（压缩为 1.9 MB 语音包，首次开启自动解压到 `%LOCALAPPDATA%\KLEE\pet_voice`），语音与动作时长自动对齐、不会拦腰切断
 - **零第三方依赖**：纯 ctypes 分层窗口 + 预乘 BGRA 帧包（`assets/pet/frames.bin` 仅 0.5 MB），透明像素点击穿透，Win10 / Win11 与 100%~150% DPI 自适应；资源缺失时自动静默关闭，不影响下载功能
-- 🎬 全套动作预览视频：[docs/klee-pet-preview.mp4](docs/klee-pet-preview.mp4)
+- 🎬 全套动作预览动图：[docs/images/klee-pet-preview.gif](docs/images/klee-pet-preview.gif)（480×360 · 548 帧 · 2.2 MB，自动循环）· [MP4 视频](docs/klee-pet-preview.mp4)
 
 ## v1.14.4 更新（补齐拖到屏幕顶端的边界情况）
 

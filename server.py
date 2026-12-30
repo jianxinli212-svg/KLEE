@@ -393,6 +393,14 @@ class Handler(BaseHTTPRequestHandler):
             s = updater.status()
             s["can_install"] = bool(getattr(sys, "frozen", False))
             return self._json(s)
+        if path == "/api/update/releases":
+            try:
+                d = updater.list_releases(force=("force=1" in self.path))
+            except Exception as e:
+                d = {"ok": False, "error": "获取版本列表失败：%s" % e,
+                     "current": updater.VERSION, "releases": []}
+            d["can_install"] = bool(getattr(sys, "frozen", False))
+            return self._json(d)
         if path == "/api/history":
             return self._json({"items": MGR.history_list()})
         if path in ("/", "/mini"):
@@ -633,12 +641,25 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": False, "error": "源码运行不支持自替换，请手动更新"})
                 if updater.STATE.get("restarting"):
                     return self._json({"ok": True, "started": True})
-                info = updater.check_update(force=True)
-                if not info.get("available"):
-                    return self._json({"ok": False, "error": "已经是最新版本"})
+                tag = str(body.get("tag") or "").strip()
+                if tag:
+                    # version picker: install a specific release (newer OR older = rollback)
+                    try:
+                        info = updater.release_info(tag)
+                    except Exception as e:
+                        return self._json({"ok": False, "error": str(e)})
+                    if updater.version_tuple(info.get("version")) == updater.version_tuple(updater.VERSION):
+                        return self._json({"ok": False, "error": "已经是当前版本 %s" % info.get("version", tag)})
+                    if not info.get("asset_url"):
+                        return self._json({"ok": False, "error": "该版本缺少 KLEE.exe 资产，无法安装"})
+                else:
+                    info = updater.check_update(force=True)
+                    if not info.get("available"):
+                        return self._json({"ok": False, "error": "已经是最新版本"})
+                updater.note_target(info)
                 def _do_update():
                     try:
-                        log.event("update", "installing update -> relaunch")
+                        log.event("update", "installing %s -> relaunch" % (info.get("version") or "update"))
                         new = updater.download_update(info)
                         updater.prepare_apply(new)
                         winframe.win_close()
