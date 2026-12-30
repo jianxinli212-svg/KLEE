@@ -1087,6 +1087,22 @@ async function openSettings() {
 function closeSettings() { stopPairCodeTimer(); closeModalSmooth(els.settingsMask); }
 
 els.settingsBtn.addEventListener('click', openSettings);
+// Pet switch applies immediately (no need to click 保存), and reflects the real state.
+els.setPet.addEventListener('change', async () => {
+  const want = els.setPet.checked;
+  try {
+    const r = await fetch('/api/pet', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enable: want }),
+    });
+    const j = await r.json();
+    els.setPet.checked = !!j.enabled;
+    toast(els.setPet.checked ? '像素桌宠已开启' : '像素桌宠已关闭', 'ok');
+  } catch (_) {
+    els.setPet.checked = !want;
+    toast('桌宠切换失败', 'err');
+  }
+});
 els.settingsClose.addEventListener('click', closeSettings);
 els.settingsCancel.addEventListener('click', closeSettings);
 els.settingsMask.addEventListener('click', (e) => { if (e.target === els.settingsMask) closeSettings(); });
@@ -1224,7 +1240,7 @@ function renderUpdateStatus(s) {
   els.updBarFill.style.width = Math.round((s.progress || 0) * 100) + '%';
   els.updNotes.hidden = !(s.available && s.notes);
   if (s.available && s.notes) els.updNotes.textContent = s.notes;
-  const cur = 'v' + (s.current || '1.15.3');
+  const cur = 'v' + (s.current || '1.15.4');
   // keep every on-screen version label in sync with the running exe
   const verEl = $('statVer');
   if (verEl) verEl.textContent = cur;
