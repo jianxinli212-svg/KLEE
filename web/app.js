@@ -1215,7 +1215,7 @@ function renderUpdateStatus(s) {
   els.updBarFill.style.width = Math.round((s.progress || 0) * 100) + '%';
   els.updNotes.hidden = !(s.available && s.notes);
   if (s.available && s.notes) els.updNotes.textContent = s.notes;
-  const cur = 'v' + (s.current || '1.15.0');
+  const cur = 'v' + (s.current || '1.15.1');
   // keep every on-screen version label in sync with the running exe
   const verEl = $('statVer');
   if (verEl) verEl.textContent = cur;

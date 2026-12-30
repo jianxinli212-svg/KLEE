@@ -237,6 +237,7 @@ class KleePet:
         self.voice_until = 0.0
         self.voice_seq = 0
         self._alias = None
+        self._voice_lock = threading.Lock()
         self.muted = False
         self.rand_act = None
         self.rand_until = 0.0
@@ -301,43 +302,67 @@ class KleePet:
 
     # ---- voice -----------------------------------------------------------
     def speak(self, kind, min_gap=2.5):
-        """Play one official line; returns duration in seconds (0 if skipped)."""
-        if self.muted or not self.voice_ready:
-            return 0.0
-        now = time.time()
-        if now < self.voice_until or now - self.last_voice_t < min_gap:
-            return 0.0
-        ids = self.state_map.get(kind) or []
-        if not ids or not self.items:
-            return 0.0
-        idx = random.choice(ids)
-        if idx >= len(self.items):
-            return 0.0
-        path = os.path.join(VOICE_DIR, self.items[idx]["file"])
-        if not os.path.isfile(path):
-            return 0.0
-        self.voice_seq += 1
-        alias = "kleepet%d" % self.voice_seq
-        buf = ctypes.create_unicode_buffer(64)
-        rc = mm.mciSendStringW('open "%s" type mpegvideo alias %s' % (path, alias),
-                               buf, 64, None)
-        if rc != 0:
-            return 0.0
-        mm.mciSendStringW("play " + alias, None, 0, None)
-        rc = mm.mciSendStringW("status %s length" % alias, buf, 64, None)
-        ms = int(buf.value or 10000) if rc == 0 else 10000
-        self._alias = alias
-        self.last_voice_t = now
-        self.voice_until = now + ms / 1000.0
+        """Play one official line; returns duration in seconds (0 if skipped).
 
-        def _close_later():
-            time.sleep(max(0.3, ms / 1000.0 + 0.15))
-            if self._alias == alias:
-                mm.mciSendStringW("close " + alias, None, 0, None)
+        Serialised with a lock so the UI thread (click) and the polling thread
+        (state change) can never start two overlapping lines, and the MCI
+        length is queried before play (retried) so voice_until is reliable.
+        """
+        with self._voice_lock:
+            if self.muted or not self.voice_ready:
+                return 0.0
+            now = time.time()
+            if now < self.voice_until or now - self.last_voice_t < min_gap:
+                return 0.0
+            ids = self.state_map.get(kind) or []
+            if not ids or not self.items:
+                return 0.0
+            idx = random.choice(ids)
+            if idx >= len(self.items):
+                return 0.0
+            path = os.path.join(VOICE_DIR, self.items[idx]["file"])
+            if not os.path.isfile(path):
+                return 0.0
+            # hard guarantee: only one MCI alias alive at a time
+            if self._alias:
+                mm.mciSendStringW("close " + self._alias, None, 0, None)
                 self._alias = None
+            self.voice_seq += 1
+            alias = "kleepet%d" % self.voice_seq
+            buf = ctypes.create_unicode_buffer(64)
+            rc = mm.mciSendStringW('open "%s" type mpegvideo alias %s' % (path, alias),
+                                   buf, 64, None)
+            if rc != 0:
+                return 0.0
+            ms = 0
+            for _ in range(6):
+                rc = mm.mciSendStringW("status %s length" % alias, buf, 64, None)
+                try:
+                    ms = int(buf.value) if rc == 0 else 0
+                except Exception:
+                    ms = 0
+                if ms > 200:
+                    break
+                time.sleep(0.05)
+            if ms <= 200:
+                ms = 8000          # conservative fallback if MCI can't report length
+            rc = mm.mciSendStringW("play " + alias, None, 0, None)
+            if rc != 0:
+                mm.mciSendStringW("close " + alias, None, 0, None)
+                return 0.0
+            self._alias = alias
+            self.last_voice_t = now
+            self.voice_until = now + ms / 1000.0 + 0.25
 
-        threading.Thread(target=_close_later, daemon=True).start()
-        return ms / 1000.0
+            def _close_later():
+                time.sleep(ms / 1000.0 + 0.45)
+                with self._voice_lock:
+                    if self._alias == alias:
+                        mm.mciSendStringW("close " + alias, None, 0, None)
+                        self._alias = None
+
+            threading.Thread(target=_close_later, daemon=True).start()
+            return ms / 1000.0
 
     # ---- behaviour -------------------------------------------------------
     def _api_state(self):
@@ -606,9 +631,10 @@ class KleePet:
 
     def stop(self):
         self._stop.set()
-        if self._alias:
-            mm.mciSendStringW("close " + self._alias, None, 0, None)
-            self._alias = None
+        with self._voice_lock:
+            if self._alias:
+                mm.mciSendStringW("close " + self._alias, None, 0, None)
+                self._alias = None
         if self.hwnd:
             if u.IsWindow(self.hwnd):
                 r = wintypes.RECT()
