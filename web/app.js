@@ -1027,6 +1027,10 @@ setInterval(poll, 800);
 
 /* ---------- settings ---------- */
 async function openSettings() {
+  // Never let the tutorial / update / feedback overlay swallow clicks in Settings
+  if (!els.tutMask.hidden) closeTutorial();
+  if (!els.updPromptMask.hidden) closeUpdatePrompt();
+  if (!els.feedbackMask.hidden) closeFeedback();
   try {
     const r = await fetch('/api/settings');
     const j = await r.json();
@@ -1220,7 +1224,7 @@ function renderUpdateStatus(s) {
   els.updBarFill.style.width = Math.round((s.progress || 0) * 100) + '%';
   els.updNotes.hidden = !(s.available && s.notes);
   if (s.available && s.notes) els.updNotes.textContent = s.notes;
-  const cur = 'v' + (s.current || '1.15.2');
+  const cur = 'v' + (s.current || '1.15.3');
   // keep every on-screen version label in sync with the running exe
   const verEl = $('statVer');
   if (verEl) verEl.textContent = cur;
@@ -2103,6 +2107,9 @@ function setTutStep(i) {
 }
 
 function openTutorial(step) {
+  if (!els.settingsMask.hidden) closeSettings();
+  if (!els.updPromptMask.hidden) closeUpdatePrompt();
+  if (!els.feedbackMask.hidden) closeFeedback();
   openModalSmooth(els.tutMask);
   setTutStep(typeof step === 'number' ? step : 0);
 }
@@ -2142,7 +2149,12 @@ els.tutMask.addEventListener('click', (e) => { if (e.target === els.tutMask) clo
 
 setTimeout(() => {
   try {
-    if (!localStorage.getItem(TUT_KEY) && !location.search.includes('no_tut=1')) openTutorial(0);
+    const otherOpen = !els.settingsMask.hidden || !els.updPromptMask.hidden || !els.feedbackMask.hidden;
+    if (otherOpen) {
+      localStorage.setItem(TUT_KEY, '1');   // don't pop over a modal the user already opened
+    } else if (!localStorage.getItem(TUT_KEY) && !location.search.includes('no_tut=1')) {
+      openTutorial(0);
+    }
   } catch (_) {}
 }, 650);
 
