@@ -5,7 +5,7 @@
 **粘贴分享链接 → 勾选文件 → 多直链并行下载** ⚡
 免登录 · 免解析站 · 不限文件大小 · 单文件 exe 免安装 · 全免费
 
-![KLEE](https://img.shields.io/badge/version-v1.14.4-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
+![KLEE](https://img.shields.io/badge/version-v1.15.0-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
 
 > 「锵锵——下载完成！」 🎀 可莉陪你把每一份分享稳稳下完 ~
 
@@ -234,6 +234,18 @@
 | `.github/workflows/release.yml` | push 标签自动构建发布的 CI |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png / **tutorial.mp4 内置演示视频**） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.15.0 更新（像素桌宠 · 测试功能）
+
+![KLEE 像素桌宠](docs/images/klee-pet-poster.png)
+
+- **Q 版像素可莉桌宠**（**测试功能，默认关闭**）：设置 → 「🌸 像素桌宠（测试功能）」打开即可，桌面右下角出现会动的像素可莉
+- **19 套动作 / 298 帧**：待机、眨眼、走跑、侧跑、跳跃、庆祝、打瞌睡、被拖拽、说话（自带像素气泡）、嘟嘟可、蹦蹦炸弹、旋转四叶草、挥手、打哈欠、蹲禁闭室（扒栏杆/掉眼泪/跺脚）
+- **联动下载状态**：下载中奔跑（速度越快跑得越快）、限速时蹲禁闭室、全部暂停时睡觉、下载完成触发庆祝
+- **交互**：点一下随机播一个动作；拖动换位置并记住坐标（支持多屏）；右键菜单「打开 KLEE / 可莉说一句 / 静音 / 复位位置 / 退出桌宠」
+- **官方语音**：内置 71 条可莉官方中文语音（压缩为 1.9 MB 语音包，首次开启自动解压到 `%LOCALAPPDATA%\KLEE\pet_voice`），语音与动作时长自动对齐、不会拦腰切断
+- **零第三方依赖**：纯 ctypes 分层窗口 + 预乘 BGRA 帧包（`assets/pet/frames.bin` 仅 0.5 MB），透明像素点击穿透，Win10 / Win11 与 100%~150% DPI 自适应；资源缺失时自动静默关闭，不影响下载功能
+- 🎬 全套动作预览视频：[docs/klee-pet-preview.mp4](docs/klee-pet-preview.mp4)
 
 ## v1.14.4 更新（补齐拖到屏幕顶端的边界情况）
 

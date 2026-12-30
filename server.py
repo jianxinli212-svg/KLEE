@@ -23,7 +23,8 @@ import winframe
 BASE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.abspath(os.path.join(BASE_DIR, "web"))
 MGR = None
-PET_PROC = None
+PET = None
+PET_THREAD = None
 EDGE_CANDIDATES = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
@@ -75,27 +76,44 @@ def _find_player(pref="auto"):
 
 
 def pet_start():
-    """Launch the local pixel desktop pet alongside KLEE (source tree only)."""
-    global PET_PROC
-    if PET_PROC and PET_PROC.poll() is None:
+    """Start the Q-style pixel desktop pet in-process (works in the single exe).
+
+    Runs on its own Win32 message-loop thread; any missing asset (frames.bin /
+    voice.zip) degrades gracefully instead of affecting KLEE itself.
+    """
+    global PET, PET_THREAD
+    if PET_THREAD and PET_THREAD.is_alive():
         return True
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pet.py")
-    if not os.path.isfile(script):
-        return False
     try:
-        PET_PROC = subprocess.Popen([sys.executable, script],
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        import pet as petmod
+        if not os.path.isfile(petmod.FRAMES_BIN):
+            log.event("pet", "frames.bin missing -> pet disabled")
+            return False
+        port = 17890
+        try:
+            port = int(open(petmod.PORT_FILE, encoding="ascii").read().strip())
+        except Exception:
+            pass
+        inst = petmod.KleePet(port=port)
+        t = threading.Thread(target=inst.start, kwargs={"single_instance": False},
+                             name="klee-pet", daemon=True)
+        t.start()
+        PET, PET_THREAD = inst, t
+        log.event("pet", "pixel pet started")
         return True
-    except Exception:
+    except Exception as e:
+        log.event("pet", "start failed: %r" % (e,))
         return False
 
 
 def pet_stop():
-    global PET_PROC
-    p, PET_PROC = PET_PROC, None
-    if p and p.poll() is None:
+    global PET, PET_THREAD
+    inst, PET = PET, None
+    PET_THREAD = None
+    if inst is not None:
         try:
-            p.terminate()
+            inst.request_stop()
+            log.event("pet", "pixel pet stopped")
         except Exception:
             pass
 
@@ -541,13 +559,14 @@ class Handler(BaseHTTPRequestHandler):
                                    "text": t.export_links(body.get("format") or "aria2")})
             if path == "/api/pet":
                 en = bool(body.get("enable"))
-                MGR.update_settings({"pet_enabled": en})
                 if en:
                     ok = pet_start()
+                    MGR.update_settings({"pet_enabled": bool(ok)})
                 else:
                     pet_stop()
+                    MGR.update_settings({"pet_enabled": False})
                     ok = True
-                return self._json({"ok": ok, "enabled": en})
+                return self._json({"ok": ok, "enabled": bool(en and ok)})
             if path == "/api/pause-all":
                 n = MGR.pause_all()
                 return self._json({"ok": True, "paused": n, "paused_all": True})

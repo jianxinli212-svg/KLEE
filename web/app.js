@@ -18,6 +18,7 @@ const els = {
   statDone: $('statDone'), statDest: $('statDest'), settingsMask: $('settingsMask'),
   settingsClose: $('settingsClose'), settingsCancel: $('settingsCancel'),
   settingsSave: $('settingsSave'), setTheme: $('setTheme'), setKleeEaster: $('setKleeEaster'),
+  setPet: $('setPet'),
   setDest: $('setDest'), setSlots: $('setSlots'),
   setConns: $('setConns'), setChunk: $('setChunk'), setConc: $('setConc'),
   setBrowse: $('setBrowse'), setAsk: $('setAsk'), quitBtn: $('quitBtn'),
@@ -1047,6 +1048,7 @@ async function openSettings() {
     els.setUiScale.value = String(s.ui_scale || 100);
     els.setTheme.value = s.theme || 'klee';
     els.setKleeEaster.checked = s.klee_easter !== false;
+    els.setPet.checked = !!s.pet_enabled;
     els.setMinFree.value = s.min_free_gb != null ? s.min_free_gb : 2;
     els.setSpeedLimit.value = s.speed_limit_mb != null ? s.speed_limit_mb : 0;
     els.setMaxHours.value = s.max_task_hours != null ? s.max_task_hours : 0;
@@ -1148,12 +1150,21 @@ els.settingsSave.addEventListener('click', async () => {
     play_player: els.setPlayPlayer.value,
     watchdog: els.setWatchdog.checked,
   };
+  const wantPet = els.setPet.checked;
+  const petChanged = wantPet !== !!((state.settings || {}).pet_enabled);
   try {
     const r = await fetch('/api/settings', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     if (!r.ok) throw new Error('保存失败');
+    if (petChanged) {
+      try {
+        const pr = await fetch('/api/pet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enable: wantPet }) });
+        const pj = await pr.json();
+        if (wantPet && !pj.ok) toast('桌宠资源缺失，已保持关闭', 'err');
+      } catch (_) {}
+    }
     applyTheme(els.setTheme.value);
     closeSettings();
     toast('设置已保存', 'ok');
@@ -1204,7 +1215,7 @@ function renderUpdateStatus(s) {
   els.updBarFill.style.width = Math.round((s.progress || 0) * 100) + '%';
   els.updNotes.hidden = !(s.available && s.notes);
   if (s.available && s.notes) els.updNotes.textContent = s.notes;
-  const cur = 'v' + (s.current || '1.14.4');
+  const cur = 'v' + (s.current || '1.15.0');
   // keep every on-screen version label in sync with the running exe
   const verEl = $('statVer');
   if (verEl) verEl.textContent = cur;

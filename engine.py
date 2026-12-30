@@ -97,6 +97,7 @@ DEFAULT_SETTINGS = {
     "theme": "klee",          # klee | raiden | nahida | zhongli | furina
     "klee_easter": True,      # tapping the Klee icon plays a random quote
     "notify_batch": True,     # coalesce bursts of small-file completions into one popup/sound
+    "pet_enabled": False,     # local test: Q-style pixel Klee desktop pet
 }
 
 def _play_done_sound() -> bool:
@@ -1673,6 +1674,10 @@ class Manager:
             self.settings["theme"] = th if th in ("klee", "raiden", "nahida", "zhongli", "furina") else "klee"
         if "klee_easter" in patch:
             self.settings["klee_easter"] = bool(patch["klee_easter"])
+        if "pet_enabled" in patch:
+            self.settings["pet_enabled"] = bool(patch["pet_enabled"])
+        if "notify_batch" in patch:
+            self.settings["notify_batch"] = bool(patch["notify_batch"])
         if "webhook_url" in patch:
             self.settings["webhook_url"] = str(patch["webhook_url"] or "").strip()[:500]
         if "webhook_events" in patch:

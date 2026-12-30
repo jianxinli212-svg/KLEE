@@ -57,6 +57,19 @@ def _window_geometry():
         return ""
 
 
+def _pet_status(mgr):
+    try:
+        on = bool((getattr(mgr, "settings", {}) or {}).get("pet_enabled"))
+        import pet as petmod
+        frames = os.path.isfile(petmod.FRAMES_BIN)
+        voice = os.path.isfile(petmod.VOICE_ZIP)
+        return "- 桌宠（测试功能）：%s · 帧包 %s · 语音包 %s" % (
+            "已开启" if on else "未开启",
+            "正常" if frames else "缺失", "正常" if voice else "缺失")
+    except Exception:
+        return "- 桌宠（测试功能）：不可用"
+
+
 def _windows_version():
     try:
         import winreg
@@ -221,6 +234,7 @@ def collect_report(mgr=None, note="", include_selftest=True, include_link=False,
         "- 网络：系统代理 %s · 域名解析 %s（进程内 IPv4 优先补丁已启用）" % (
             _proxy_flag(), _dns_families()),
         _window_geometry() or "- 窗口：不可用",
+        _pet_status(mgr),
         "- 自检：%s" % ("随报告运行" if include_selftest else "跳过"),
         "",
         "### 自检结果",
