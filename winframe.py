@@ -948,8 +948,21 @@ def win_drag():
         finally:
             _state["dragging"] = False
             try:
-                vx, vy, _vw, _vh = _visible_rect(hwnd)
-                _state["vis_origin"] = (vx, vy)
+                r, _c, _cl, _ct = _metrics(hwnd)
+                l, t, _rb, _bb = _insets(hwnd)
+                wa = _work_area(hwnd)
+                top_limit = wa.top if wa else 0
+                if t > 0 and top_limit - 2 <= r.top <= top_limit + t:
+                    # Dragged to the top edge: Windows may clamp the HWND to the
+                    # work area, leaving the clipped caption visible.  Lift now so
+                    # the Klee top bar (not the caption) sits at the top edge.
+                    u.SetWindowPos(hwnd, None, r.left, r.top - t, 0, 0,
+                                   SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+                    _apply_region(hwnd)
+                    _state["vis_origin"] = (r.left + l, r.top)
+                else:
+                    vx, vy, _vw, _vh = _visible_rect(hwnd)
+                    _state["vis_origin"] = (vx, vy)
             except Exception:
                 pass
 
