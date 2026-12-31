@@ -5,7 +5,7 @@
 **粘贴分享链接 → 勾选文件 → 多直链并行下载** ⚡
 免登录 · 免解析站 · 不限文件大小 · 单文件 exe 免安装 · 全免费
 
-![KLEE](https://img.shields.io/badge/version-v1.15.7-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
+![KLEE](https://img.shields.io/badge/version-v1.15.8-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
 
 > 「锵锵——下载完成！」 🎀 可莉陪你把每一份分享稳稳下完 ~
 
@@ -234,6 +234,14 @@
 | `.github/workflows/release.yml` | push 标签自动构建发布的 CI |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png / **tutorial.mp4 内置演示视频**） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.15.8 更新（桌宠修复：放大后右键失灵 / 行走改侧身 / 抛掷更流畅）
+
+- **修复放大后点不开右键**：窗口缩放（放大/缩小、DPI）后点击命中判定没跟着缩放，仍在用未缩放的帧坐标查透明像素，125%/150% 下可莉身上大片地方点不到；现按缩放比例映射回帧坐标（100/125/150% 命中面实测一致）
+- **行走改用侧身帧**：不再用正面 walk 的镜像走路——改为 `side_run` / `side_run_l` 侧身帧、145ms/帧慢步频散步，撞屏幕边自然转身
+- **抛掷 / 下落帧率提高**：下落翻滚从 ~12fps 提到 ~22fps（tick 45ms、飞行 46ms/帧，跳过起跳预备帧）
+- **帧渲染去重**：画面内容没变时不重复提交分层窗口，省 CPU
+- 行走速度 62 → 70 px/s，与侧身步频匹配
 
 ## v1.15.7 更新（桌宠大升级：会自己散步、能被甩出去、还能坐窗口顶边）
 

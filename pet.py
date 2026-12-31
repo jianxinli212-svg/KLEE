@@ -87,7 +87,7 @@ COLORONCOLOR = 3
 STRETCH_HALFTONE = 4
 
 GRAV = 2600.0            # px/s^2 for the throw / fall physics
-WALK_SPEED = 62.0        # px/s while strolling around the desktop
+WALK_SPEED = 70.0        # px/s while strolling around the desktop
 FLY_MIN_SPEED = 280.0    # release speed (px/s) that turns a drop into a throw
 IDLE_SLEEP_SEC = 240.0   # system-wide input idle time before dozing off
 MAX_PETS = 4
@@ -122,7 +122,9 @@ SPEED = {"idle": 150, "blink": 100, "walk": 130, "walk_l": 130, "run": 100, "run
 # Pseudo-actions that are horizontal mirrors of an existing action, generated
 # at load time.  walk only exists facing right; walk_l lets her stroll left.
 MIRROR_SRC = {"walk_l": "walk"}
-WALK_ACTS = ("walk", "walk_l")
+# Strolling now uses the side-on run frames (side_run faces right, side_run_l
+# left) played at a slow cadence — the old front-facing walk looked odd.
+WALK_ACTS = ("side_run", "side_run_l")
 RANDOM_ACTS = [
     ("jump", 1.5, 4, ""), ("celebrate", 1.8, 2, "done"),
     ("run", 1.6, 2, ""), ("run_l", 1.6, 2, ""),
@@ -812,6 +814,7 @@ class KleePet:
         self._setup_dibs()
         nx = self.x + (old_dw - self.dw) // 2
         ny = self.y + old_foot - self.foot_px
+        self._shown = None           # force a repaint with the new DIBs
         self._place(nx, ny)
         _log("relayout scale=%d%% dpi=%d dw=%d dh=%d" %
              (int(round(self.scale * 100)), self.dpi, self.dw, self.dh))
@@ -861,6 +864,7 @@ class KleePet:
             self._place(nx, ny)
             self._save_pref("skin", self.skin)
             self.last_act = None      # force frame reset
+            self._shown = None
             _log("skin -> %r (%dx%d)" % (self.skin or "default", self.w, self.h))
         except Exception as e:
             _log("skin switch failed (%r): %r" % (nxt, e))
@@ -1344,7 +1348,7 @@ class KleePet:
         elif self.fly:
             act = "jump" if "jump" in self.frames else "drag"
         elif self.walk:
-            act = "walk" if self.walk["dir"] > 0 else "walk_l"
+            act = "side_run" if self.walk["dir"] > 0 else "side_run_l"
         elif self.rand_act:
             act = self.rand_act
         elif self.auto_sleep:
@@ -1355,10 +1359,10 @@ class KleePet:
             act = self.state
         # Final choke point: nothing in the display pipeline may flip left<->right
         # in one step, regardless of whether the act came from a bag, download
-        # state, click, or drag end.  Walking may turn around freely.
+        # state, click, or drag end.  The walk engine owns her facing while
+        # strolling (it may turn her around at screen edges), so skip it then.
         prev = getattr(self, "last_act", None)
-        if prev and not (act in WALK_ACTS and prev in WALK_ACTS) \
-                and (act == MIRROR_OF.get(prev) or act in _opposite_facing(prev)):
+        if prev and not self.walk and (act == MIRROR_OF.get(prev) or act in _opposite_facing(prev)):
             _log("MIRROR blocked %s -> %s" % (prev, act))
             act = prev
         fl = self.frames.get(act) or self.frames["idle"]
@@ -1369,17 +1373,27 @@ class KleePet:
             if act == "drag":
                 _log("DRAG animation started")
         interval = SPEED.get(act, FRAME_MS)
-        if act in ("run", "side_run", "run_l", "side_run_l") and self.speed > 0:
+        if self.fly:
+            interval = 46            # brisk tumble while airborne (~22 fps)
+        elif self.walk:
+            interval = 145           # strolling cadence on the side-on frames
+        elif act in ("run", "side_run", "run_l", "side_run_l") and self.speed > 0:
             mb = self.speed / (1024.0 * 1024.0)
             interval = int(max(62, min(130, 125 - mb * 18)))
         if now - self.last_frame_t >= interval / 1000.0:
             self.frame_idx += 1
             self.last_frame_t = now
-        try:
-            self._render(act, self.frame_idx % len(fl))
-        except Exception as e:
-            _log("render error: %r" % (e,))
-        u.SetTimer(self.hwnd, 1, 60, None)
+        idx = self.frame_idx % len(fl)
+        if self.fly and len(fl) > 8:
+            idx = (self.frame_idx + 5) % len(fl)   # skip the crouch/launch of jump
+        key = (act, idx)
+        if key != getattr(self, "_shown", None):
+            self._shown = key
+            try:
+                self._render(act, idx)
+            except Exception as e:
+                _log("render error: %r" % (e,))
+        u.SetTimer(self.hwnd, 1, 45, None)
 
     # ---- Win32 window ----------------------------------------------------
     def _dispatch_menu(self, cmd):
@@ -1477,10 +1491,15 @@ class KleePet:
             u.GetWindowRect(hwnd, ctypes.byref(r))
             x = (lp & 0xFFFF) - r.left
             y = ((lp >> 16) & 0xFFFF) - r.top
-            if 0 <= x < self.w and 0 <= y < self.h and self._cur_raw:
-                a = self._cur_raw[(y * self.w + x) * 4 + 3]
-                if a > 16:
-                    return HTCAPTION
+            if (self.dw and self.dh and 0 <= x < self.dw and 0 <= y < self.dh
+                    and self._cur_raw):
+                # window may be scaled (user zoom / DPI): map back to frame pixels
+                fx = x * self.w // self.dw
+                fy = y * self.h // self.dh
+                if 0 <= fx < self.w and 0 <= fy < self.h:
+                    a = self._cur_raw[(fy * self.w + fx) * 4 + 3]
+                    if a > 16:
+                        return HTCAPTION
             return HTTRANSPARENT
         if msg in (WM_LBUTTONDOWN, WM_NCLBUTTONDOWN):
             if self.menu and self.menu.visible:
