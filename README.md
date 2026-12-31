@@ -5,7 +5,7 @@
 **粘贴分享链接 → 勾选文件 → 多直链并行下载** ⚡
 免登录 · 免解析站 · 不限文件大小 · 单文件 exe 免安装 · 全免费
 
-![KLEE](https://img.shields.io/badge/version-v1.15.15-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
+![KLEE](https://img.shields.io/badge/version-v1.16.0-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
 
 > 「锵锵——下载完成！」 🎀 可莉陪你把每一份分享稳稳下完 ~
 
@@ -235,43 +235,15 @@
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png / **tutorial.mp4 内置演示视频**） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
 
-## v1.15.15 更新（攀爬细节：屈膝 + 手底黑线修正）
+## v1.16.0 更新（桌宠今日合集：8 向漫步 + 背面攀爬 + 贴边 + 全动作位移审计）
 
-- **手底黑线**：手部裁剪框向下扩到含手底描边（y28-32），抬手时描边随手上移，原位不再残留黑线
-- **屈膝**：腿拆成袜段（y38-41）+ 靴段（y42-47）两段；抬手一侧的对侧腿**整腿抬 1px 且靴子上缩 3px**（腿变短上提 = 屈膝蹬），另一侧腿伸直
-- 循环：P0 左手抬 + 右腿屈膝 → P1 回落右摆（双腿伸直）→ P2 右手抬 + 左腿屈膝 → P3 回落左摆；×3 = 12 帧；`climb_down` 倒放
-- frames.bin 534,168 B（24 动作，0 裁剪）
+> 当天陆续发布的 v1.15.11 ~ v1.15.15 合并为这一个版本（无中间小版本）。
 
-## v1.15.14 更新（攀爬用对“手”了：拆裙子两侧的小手，上面两团白色是头发不动）
-
-- v1.15.13 误把帽子两侧的白发团当手；背面立绘里**真正的双手是裙子两侧的浅色小块**（左 x14-17 / 右 x30-33, y28-31）
-- 改拆这两块为手：P0 身体上提+**左手抬 4px**+右腿抬 2px → P1 回落右摆 → P2 身体上提+**右手抬 4px**+左腿抬 2px → P3 回落左摆；4 相位 ×3 = 12 帧
-- 头发保持原样（不再被切/抬）；`climb_down` 仍为倒放；frames.bin 534,201 B（24 动作，0 裁剪）
-
-## v1.15.13 更新（攀爬加入手部：对角步态——左手提+右腿蹬 / 右手提+左腿蹬）
-
-- v1.15.12 的背面攀爬只有腿在动；本版把背面立绘两侧白发团的下半块（x12-17 / x29-35, y19-23）拆成两只“手”，照着正常人爬墙的**对侧协调**节奏重做 12 帧循环：
-  - P0：身体上提 1px + **左手抬高 4px** + **右腿抬高 2px**
-  - P1：回落 + 右摆 1px
-  - P2：身体上提 1px + **右手抬高 4px** + **左腿抬高 2px**
-  - P3：回落 + 左摆 1px
-- 4 相位 × 3 遍 = 12 帧；`climb_down` 仍为倒放；重烘焙进 frames.bin（534,021 B，动作 24 不变，0 裁剪）
-
-## v1.15.12 更新（上下方向改成背面攀爬：climb_up / climb_down）
-
-- 利用已有的背面立绘 `klee_v2_back_48.png`（帽背、双发辫、白领、红裙背、双腿）新烘焙两个动作：**`climb_up`（向上爬，背面朝观众）** 与 **`climb_down`（向下爬 = climb_up 帧序倒放）**，各 12 帧循环
-- 动作细节：拆双腿（左右腿独立抬高 -2px 交替蹬）+ 身体上提/回落各 1px（蹬一步上提一下）+ 左右微摆 ±1px，4 相位循环 ×3
-- 八方向漫步对应：左右/斜向 → 侧身 `walk_side(_l)`；**纯上/下 → 背面 `climb_up` / `climb_down`**（往下爬到顶边/底边自动弹回换向）；旧皮肤缺攀爬帧自动回退正面 `walk`
-- 烘焙：96×88 → 288×264（×3 最近邻）、预乘 BGRA；红帽中心对齐 138、脚底对齐 idle 200（climb foot 199~203，无裁边）
-- frames.bin 501,228 → 534,252 B（动作 22 → 24：+climb_up / +climb_down）
-
-## v1.15.11 更新（修复 v1.15.10 裁剪 + 八方向漫步 + 真正贴边）
-
-- **回滚过度对齐**：v1.15.10 把全部带位移动作逐帧硬居中——`jail` 牢门顶部被切（上移 54px 裁掉 42 行）、`bomb` 的“角色中心”被爆炸火球拉偏导致人被搬位且火球被切、`celebrate`/`jump` 也被裁。本版恢复它们为原样（本就是平滑的舞台表演：celebrate 首末都在 138、bomb 人一直在左侧）
-- **只居中真正需要对齐的 6 个干净动作**（带安全钳制、**0 像素被裁**）：`run`/`side_run` 重排单趟 16/12 帧并居中到 138；`run_l`/`side_run_l`/`walk` 居中；`walk_side` 仅脚底对齐（±12 → 200）
-- **八方向漫步**：行走支持 8 个方向（随机或朝鼠标，斜向归一化匀速）；水平分量决定侧身帧 `walk_side(_l)`、纯上下用正面 `walk`；撞屏幕四边原路弹回
-- **真正贴边**：窗口透明边距允许滑出屏幕，身体（中心 x=138、半宽 52）能贴到屏幕边；脚底基准 233→200，落地/底边脚贴任务栏上沿（1400−200=1200），不再悬空 33px
-- frames.bin 546,420 → 501,228 B（0 裁剪，`run` 去重）
+- **全动作位移审计 + 安全居中**：`run`/`side_run` 的交错拼帧重排为单趟 16/12 帧；`run`/`run_l`/`side_run`/`side_run_l`/`walk` 逐帧居中到 x=138（带安全钳制、**0 像素被裁**）；`celebrate`/`bomb`/`clover`/`dodoco`/`jump`/`jail` 恢复原样（它们本就是平滑的舞台表演，不再被裁）
+- **八方向漫步**：8 个方向（随机或朝鼠标，斜向归一化匀速）；左右/斜向 → 侧身 `walk_side(_l)`；**纯上/下 → 背面攀爬 `climb_up` / `climb_down`**；撞屏幕四边原路弹回
+- **背面攀爬**：用背面立绘 `klee_v2_back_48.png` 新烘焙 12 帧循环——拆裙子两侧的小手（含手底描边，抬手不残留黑线）与双腿（袜+靴两段）；**对侧步态**：左手抬 4px + 右腿屈膝（整腿抬 1px、靴上缩 3px）→ 回落右摆 → 右手抬 4px + 左腿屈膝 → 回落左摆；`climb_down` 倒放
+- **真正贴边**：脚底基准 233→200（落地/底边 y=1200 脚贴任务栏上沿）；窗口透明边距可滑出屏幕 86px，身体能贴到屏幕左右边
+- `frames.bin`：24 动作（+`walk_side`/`climb_up`/`climb_down`），534,168 B
 
 ## v1.15.10 更新（桌宠全动作位移审计 + 统一原地化烘焙：任意衔接零位移闪回）
 
