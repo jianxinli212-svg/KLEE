@@ -5,7 +5,7 @@
 **粘贴分享链接 → 勾选文件 → 多直链并行下载** ⚡
 免登录 · 免解析站 · 不限文件大小 · 单文件 exe 免安装 · 全免费
 
-![KLEE](https://img.shields.io/badge/version-v1.15.11-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
+![KLEE](https://img.shields.io/badge/version-v1.15.12-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
 
 > 「锵锵——下载完成！」 🎀 可莉陪你把每一份分享稳稳下完 ~
 
@@ -234,6 +234,14 @@
 | `.github/workflows/release.yml` | push 标签自动构建发布的 CI |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png / **tutorial.mp4 内置演示视频**） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.15.12 更新（上下方向改成背面攀爬：climb_up / climb_down）
+
+- 利用已有的背面立绘 `klee_v2_back_48.png`（帽背、双发辫、白领、红裙背、双腿）新烘焙两个动作：**`climb_up`（向上爬，背面朝观众）** 与 **`climb_down`（向下爬 = climb_up 帧序倒放）**，各 12 帧循环
+- 动作细节：拆双腿（左右腿独立抬高 -2px 交替蹬）+ 身体上提/回落各 1px（蹬一步上提一下）+ 左右微摆 ±1px，4 相位循环 ×3
+- 八方向漫步对应：左右/斜向 → 侧身 `walk_side(_l)`；**纯上/下 → 背面 `climb_up` / `climb_down`**（往下爬到顶边/底边自动弹回换向）；旧皮肤缺攀爬帧自动回退正面 `walk`
+- 烘焙：96×88 → 288×264（×3 最近邻）、预乘 BGRA；红帽中心对齐 138、脚底对齐 idle 200（climb foot 199~203，无裁边）
+- frames.bin 501,228 → 534,252 B（动作 22 → 24：+climb_up / +climb_down）
 
 ## v1.15.11 更新（修复 v1.15.10 裁剪 + 八方向漫步 + 真正贴边）
 

@@ -116,7 +116,7 @@ MENU_SKIN = 1012
 
 FRAME_MS = 220
 SPEED = {"idle": 150, "blink": 100, "walk": 130, "walk_l": 130, "run": 100, "run_l": 100,
-         "walk_side": 145, "walk_side_l": 145,
+         "walk_side": 145, "walk_side_l": 145, "climb_up": 140, "climb_down": 140,
          "side_run": 100, "side_run_l": 100, "jump": 85, "celebrate": 95,
          "drag": 100, "sleep": 300, "turn": 100, "talk": 160,
          "dodoco": 120, "bomb": 95, "clover": 110, "jail": 110,
@@ -128,7 +128,7 @@ MIRROR_SRC = {"walk_l": "walk", "walk_side_l": "walk_side"}
 # (baked into frames.bin).  The old side_run / walk / run performance frames
 # sweep the character 77<->210px across the frame and MUST NOT drive real
 # desktop walking, or the pet flickers wildly inside the window.
-WALK_ACTS = ("walk_side", "walk_side_l", "walk")
+WALK_ACTS = ("walk_side", "walk_side_l", "walk", "climb_up", "climb_down")
 # 角色在 288 帧内的几何: 身体中心 x≈138, 半宽≈52, 头顶≈距顶 62 行 → 用于贴边与顶边余量
 EDGE_X0 = 86          # 138 - 52, 窗口允许溢出屏幕边缘的幅度(让身体能真正贴到屏幕边)
 EDGE_Y0 = 62          # 头顶到窗口顶的余量(向上走/放置时不至于头顶出屏)
@@ -1373,12 +1373,17 @@ class KleePet:
             act = "jump" if "jump" in self.frames else "drag"
         elif self.walk:
             wdx = self.walk.get("dx", 1)
+            wdy = self.walk.get("dy", 0)
             if wdx > 0 and "walk_side" in self.frames:
                 act = "walk_side"
             elif wdx < 0 and "walk_side_l" in self.frames:
                 act = "walk_side_l"
+            elif wdx == 0 and wdy < 0 and "climb_up" in self.frames:
+                act = "climb_up"             # 向上: 背面攀爬
+            elif wdx == 0 and wdy > 0 and "climb_down" in self.frames:
+                act = "climb_down"           # 向下: 背面下爬
             elif wdx == 0 and "walk" in self.frames:
-                act = "walk"                 # 纯上/下: 正面走帧(无背面帧)
+                act = "walk"                 # 旧皮肤无攀爬帧时的回退(正面走)
             else:                            # older skin without walk_side: fall back
                 act = "side_run" if wdx >= 0 else "side_run_l"
         elif self.rand_act:
