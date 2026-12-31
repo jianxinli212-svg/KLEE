@@ -5,7 +5,7 @@
 **粘贴分享链接 → 勾选文件 → 多直链并行下载** ⚡
 免登录 · 免解析站 · 不限文件大小 · 单文件 exe 免安装 · 全免费
 
-![KLEE](https://img.shields.io/badge/version-v1.15.9-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
+![KLEE](https://img.shields.io/badge/version-v1.15.10-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
 
 > 「锵锵——下载完成！」 🎀 可莉陪你把每一份分享稳稳下完 ~
 
@@ -234,6 +234,16 @@
 | `.github/workflows/release.yml` | push 标签自动构建发布的 CI |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png / **tutorial.mp4 内置演示视频**） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.15.10 更新（桌宠全动作位移审计 + 统一原地化烘焙：任意衔接零位移闪回）
+
+对 frames.bin 全部 20 个动作逐帧做了「画内位移」审计（角色中心 x / 脚底 y），并把所有带位移动画的表演改成**原地居中版**：
+
+- **重排交错帧**：`run`（32 帧 = 右趟 16 + 左趟 16 **交错拼帧**，逐帧横跳 135px、朝向每帧翻转）、`side_run`（24 帧同样交错）→ 取单趟重排成连续 16 / 12 帧
+- **逐帧居中**：`jump`（单趟 76→208 末帧不回中）、`celebrate`（97↔208）、`bomb`（76↔214）、`clover`（102↔157）、`dodoco`、`run` / `run_l` / `side_run` / `side_run_l` / `walk` 每帧把角色中心对齐到 x=142（与 idle 一致）→ 原地表演：翻滚、爆炸、庆祝动作都在，只是不再横移瞬回
+- **脚底对齐**：`jail` 整体上移 54px（禁闭室牢门回到与 idle 同一地平线）、`walk_side` / `side_run` 上移 12px、`celebrate` 上移 12px（起手蹲 15px 蓄力、末帧落回 200）
+- **结果**：20 个动作首/末/任意帧中心全部 142（残差 0；仅 bomb 爆炸帧被火光特效带偏 12px），鞋底 200（残差 ≤±6，celebrate 起手 -15 为蹲姿、dodoco 末帧 +15 为嘟嘟可特效）；**任意「动作 A → 动作 B」衔接零位移闪回，不需要过渡帧组**
+- frames.bin 546,420 → 495,822 B（run 去重后反而更小），动作名不变
 
 ## v1.15.9 更新（修复行走“到处闪”：新烘焙居中侧身走帧 `walk_side`）
 
