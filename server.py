@@ -116,6 +116,11 @@ def pet_stop():
     global PET, PET_THREAD
     inst, PET = PET, None
     PET_THREAD = None
+    try:
+        import pet as _petmod
+        _petmod.stop_all_pets()      # primary + spawned extra pets
+    except Exception:
+        pass
     if inst is not None:
         try:
             inst.request_stop()

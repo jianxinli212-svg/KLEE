@@ -5,7 +5,7 @@
 **粘贴分享链接 → 勾选文件 → 多直链并行下载** ⚡
 免登录 · 免解析站 · 不限文件大小 · 单文件 exe 免安装 · 全免费
 
-![KLEE](https://img.shields.io/badge/version-v1.15.6-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
+![KLEE](https://img.shields.io/badge/version-v1.15.7-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
 
 > 「锵锵——下载完成！」 🎀 可莉陪你把每一份分享稳稳下完 ~
 
@@ -234,6 +234,19 @@
 | `.github/workflows/release.yml` | push 标签自动构建发布的 CI |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png / **tutorial.mp4 内置演示视频**） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.15.7 更新（桌宠大升级：会自己散步、能被甩出去、还能坐窗口顶边）
+
+- **桌面自由行走**：待机时随机起身散步 3~8 秒——真的在桌面上移动窗口位置，撞到屏幕边自动转身；向左走用镜像帧 `walk_l`（`walk` 不再是原地随机表演）
+- **拖拽抛掷物理**：拖动后快速松手会把可莉**甩出去**——抛物线飞行、翻滚下落、落地弹跳一下；轻轻放下则原地摆好不乱跑
+- **坐窗口顶边**：被甩到任意应用窗口上方时会落在它的顶边上坐着；在窗顶走两步走出边缘会掉下去
+- **光标跟随**：起身散步时约一半概率朝鼠标方向走过去
+- **双击彩蛋**：双击可莉随机触发 celebrate / bomb / clover / dodoco 大动作
+- **右键菜单扩充**（5 项 → 12 项）：打开 KLEE / 可莉说一句 / 静音 / 置顶显示切换 / 放大（当前百分比）/ 缩小（50%~200% 七档）/ 安静模式 / 开机自启 / 换皮肤 / 再来一只可莉（最多 4 只）/ 复位位置 / 退出桌宠；大小·置顶·安静·皮肤存 `%LOCALAPPDATA%\KLEE\pet_prefs.json`
+- **多只同屏**：菜单「再来一只可莉」最多凑 4 只，各自独立散步与表演，共用语音互斥
+- **桌宠皮肤包**：`%LOCALAPPDATA%\KLEE\pet_skins\<名字>\frames.bin`（与内置 `assets/pet/frames.bin` 同格式，KPET 一帧包）+ 可选 `skin.json`（`{"name": "…", "foot": 233}`，foot 为脚底所在行）；菜单「换皮肤」循环切换，坏文件自动回退默认
+- **挂机打瞌睡**：系统 4 分钟无键鼠输入自动睡着，一动鼠标立刻醒
+- **跨 DPI 显示器**：处理 `WM_DPICHANGED`，按新显示器 DPI 重算缩放并跟随建议位置；缩放用 GDI 最近邻拉伸，放大后仍是清晰像素块
 
 ## v1.15.6 更新（版本选择：新版本不好用可回退旧版）
 

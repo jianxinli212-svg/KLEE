@@ -8,6 +8,7 @@ first run).  Works on Windows 10 / 11, any DPI, multi-monitor; transparent
 pixels are click-through (WM_NCHITTEST -> HTTRANSPARENT).  Test feature,
 off by default, enabled from Settings -> 像素桌宠（测试功能）.
 """
+import array
 import ctypes
 import json
 import os
@@ -21,12 +22,19 @@ import zipfile
 import zlib
 from ctypes import wintypes
 
+try:
+    import winreg
+except Exception:
+    winreg = None
+
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("LOCALAPPDATA") or APP_DIR
 BASE_DIR = getattr(sys, "_MEIPASS", APP_DIR)
 PET_ASSETS = os.path.join(BASE_DIR, "assets", "pet")
 PORT_FILE = os.path.join(DATA_DIR, "KLEE", "port")
 POS_FILE = os.path.join(DATA_DIR, "KLEE", "pet_pos.json")
+PREF_FILE = os.path.join(DATA_DIR, "KLEE", "pet_prefs.json")
+SKIN_DIR = os.path.join(DATA_DIR, "KLEE", "pet_skins")
 VOICE_DIR = os.path.join(DATA_DIR, "KLEE", "pet_voice")
 FRAMES_BIN = os.path.join(PET_ASSETS, "frames.bin")
 CATALOG_JSON = os.path.join(PET_ASSETS, "klee_voice_catalog.json")
@@ -65,6 +73,24 @@ WM_EXITSIZEMOVE = 0x0232
 WM_TIMER = 0x0113
 WM_DESTROY = 0x0002
 WM_QUIT = 0x0012
+WM_DPICHANGED = 0x02E0
+
+SPI_GETWORKAREA = 0x0030
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOZORDER = 0x0004
+SWP_NOACTIVATE = 0x0010
+GA_ROOT = 2
+HWND_TOPMOST = -1
+HWND_NOTOPMOST = -2
+COLORONCOLOR = 3
+STRETCH_HALFTONE = 4
+
+GRAV = 2600.0            # px/s^2 for the throw / fall physics
+WALK_SPEED = 62.0        # px/s while strolling around the desktop
+FLY_MIN_SPEED = 280.0    # release speed (px/s) that turns a drop into a throw
+IDLE_SLEEP_SEC = 240.0   # system-wide input idle time before dozing off
+MAX_PETS = 4
 
 # Process-wide voice gate: survives OFF->ON restarts / multiple KleePet
 # instances inside KLEE, unlike a per-instance lock.
@@ -72,28 +98,43 @@ _VOICE_GLOCK = threading.Lock()
 _GLOBAL_VOICE_UNTIL = [0.0]
 _GLOBAL_ALIASES = set()
 _VOICE_SEQ = [0]
+_ALL_PETS = []
+_ALL_LOCK = threading.Lock()
 MENU_OPEN = 1001
 MENU_POKE = 1002
 MENU_MUTE = 1003
 MENU_RESET = 1004
 MENU_EXIT = 1005
+MENU_TOP = 1006
+MENU_BIGGER = 1007
+MENU_SMALLER = 1008
+MENU_QUIET = 1009
+MENU_AUTOSTART = 1010
+MENU_SPAWN = 1011
+MENU_SKIN = 1012
 
 FRAME_MS = 220
-SPEED = {"idle": 150, "blink": 100, "walk": 130, "run": 100, "run_l": 100,
+SPEED = {"idle": 150, "blink": 100, "walk": 130, "walk_l": 130, "run": 100, "run_l": 100,
          "side_run": 100, "side_run_l": 100, "jump": 85, "celebrate": 95,
          "drag": 100, "sleep": 300, "turn": 100, "talk": 160,
          "dodoco": 120, "bomb": 95, "clover": 110, "jail": 110,
          "wave": 140, "yawn": 230}
+# Pseudo-actions that are horizontal mirrors of an existing action, generated
+# at load time.  walk only exists facing right; walk_l lets her stroll left.
+MIRROR_SRC = {"walk_l": "walk"}
+WALK_ACTS = ("walk", "walk_l")
 RANDOM_ACTS = [
     ("jump", 1.5, 4, ""), ("celebrate", 1.8, 2, "done"),
-    ("run", 1.6, 2, ""), ("run_l", 1.6, 2, ""), ("walk", 2.1, 4, ""),
+    ("run", 1.6, 2, ""), ("run_l", 1.6, 2, ""),
     ("side_run", 1.2, 2, ""), ("side_run_l", 1.2, 2, ""),
     ("talk", 2.2, 3, "click"), ("dodoco", 1.6, 2, "click"),
     ("bomb", 2.0, 2, "burst"), ("clover", 1.8, 2, "greet"),
     ("wave", 1.4, 3, "click"), ("yawn", 2.3, 2, "paused"),
     ("jail", 1.7, 1, "paused"), ("sleep", 3.6, 1, "paused"),
 ]
-CLICK_ACTS = ("jump", "celebrate", "walk", "run", "run_l", "side_run",
+# NOTE: walk is NOT a random performance any more — it is driven by the
+# strolling engine (_maybe_start_walk) which really moves the window.
+CLICK_ACTS = ("jump", "celebrate", "run", "run_l", "side_run",
               "side_run_l", "talk", "dodoco", "bomb", "clover",
               "wave", "yawn")
 # Instant left<->right flips between mirrored frames look jittery ("鬼畜").
@@ -200,6 +241,24 @@ g.SetTextColor.restype = wintypes.DWORD
 g.SetBkMode.argtypes = [P, ctypes.c_int]
 u.UpdateLayeredWindow.argtypes = [P, P, P, P, P, P, wintypes.DWORD, P, wintypes.DWORD]
 u.UpdateLayeredWindow.restype = wintypes.BOOL
+g.StretchBlt.argtypes = [P, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                         P, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                         wintypes.DWORD]
+g.StretchBlt.restype = wintypes.BOOL
+g.SetStretchBltMode.argtypes = [P, ctypes.c_int]
+g.SetStretchBltMode.restype = ctypes.c_int
+u.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, P, wintypes.UINT]
+u.SystemParametersInfoW.restype = wintypes.BOOL
+u.GetAncestor.argtypes = [P, wintypes.UINT]
+u.GetAncestor.restype = P
+u.GetClassNameW.argtypes = [P, wintypes.LPWSTR, ctypes.c_int]
+u.IsWindowVisible.argtypes = [P]
+u.IsWindowVisible.restype = wintypes.BOOL
+u.EnumWindows.argtypes = [P, P]
+u.EnumWindows.restype = wintypes.BOOL
+u.GetLastInputInfo.argtypes = [P]
+u.GetLastInputInfo.restype = wintypes.BOOL
+k32.GetTickCount64.restype = ctypes.c_ulonglong
 mm.mciSendStringW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.UINT, P]
 mm.mciSendStringW.restype = wintypes.UINT
 WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, P, wintypes.UINT, P, P)
@@ -242,6 +301,102 @@ def _save_pos(x, y):
         json.dump({"x": int(x), "y": int(y)}, open(POS_FILE, "w", encoding="utf-8"))
     except Exception:
         pass
+
+
+def _work_area():
+    """Primary monitor work area (excludes the taskbar)."""
+    r = wintypes.RECT()
+    try:
+        if u.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(r), 0):
+            return r.left, r.top, r.right, r.bottom
+    except Exception:
+        pass
+    vx, vy, vw, vh = _virtual_bounds()
+    return vx, vy, vx + vw, vy + vh
+
+
+def _load_prefs():
+    try:
+        d = json.load(open(PREF_FILE, encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_prefs(d):
+    try:
+        os.makedirs(os.path.dirname(PREF_FILE), exist_ok=True)
+        json.dump(d, open(PREF_FILE, "w", encoding="utf-8"))
+    except Exception:
+        pass
+
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def _autostart_get():
+    if winreg is None:
+        return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            v, _t = winreg.QueryValueEx(k, "KLEE")
+            return bool(str(v or "").strip())
+    except Exception:
+        return False
+
+
+def _autostart_set(on, port):
+    """Toggle KLEE's autostart through the local API so both the Run key and
+    KLEE's own settings checkbox use the single engine.apply_autostart path."""
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:%d/api/settings" % int(port),
+            data=json.dumps({"autostart": bool(on)}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=1.5).read()
+        return True
+    except Exception as e:
+        _log("autostart set failed: %r" % (e,))
+        return False
+
+
+def _last_input_idle():
+    """Seconds since the last keyboard / mouse input (0 if unavailable)."""
+    try:
+        class LASTINPUTINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+        li = LASTINPUTINFO()
+        li.cbSize = ctypes.sizeof(LASTINPUTINFO)
+        if u.GetLastInputInfo(ctypes.byref(li)):
+            return max(0.0, (k32.GetTickCount64() - li.dwTime) / 1000.0)
+    except Exception:
+        pass
+    return 0.0
+
+
+def _flip_h(raw, w, h):
+    """Horizontally mirror a BGRA buffer (used for the walk_l pseudo-action)."""
+    a = array.array("I")
+    a.frombytes(raw)
+    out = []
+    for y in range(h):
+        row = a[y * w:(y + 1) * w]
+        row.reverse()
+        out.append(row.tobytes())
+    return b"".join(out)
+
+
+def _list_skins():
+    """User skin packs: %LOCALAPPDATA%/KLEE/pet_skins/<name>/frames.bin"""
+    names = []
+    try:
+        for nm in sorted(os.listdir(SKIN_DIR)):
+            d = os.path.join(SKIN_DIR, nm)
+            if os.path.isfile(os.path.join(d, "frames.bin")):
+                names.append(nm)
+    except Exception:
+        pass
+    return names
 
 
 def _extract_voice():
@@ -291,11 +446,25 @@ class KleeMenu:
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             self._cls, "KLEE Menu", WS_POPUP, 0, 0, self.W, self.h,
             None, None, cls.hInstance, None)
-        self.hdc = g.CreateCompatibleDC(None)
+        self._buf_w = self._buf_h = 0
+        self._setup_buffers(self.W, self.h)
+        self.font = g.CreateFontW(-15, 0, 0, 0, 400, 0, 0, 0,
+                                  134, 0, 0, 0, 0, "Microsoft YaHei UI")
+
+    def _setup_buffers(self, w, h):
+        """(Re)create the 32-bit DIB backing store for the given menu size."""
+        if self.dib:
+            try:
+                g.SelectObject(self.hdc, self.old_bmp)
+                g.DeleteObject(self.dib)
+            except Exception:
+                pass
+        if not self.hdc:
+            self.hdc = g.CreateCompatibleDC(None)
         bmi = BITMAPINFO()
         bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-        bmi.bmiHeader.biWidth = self.W
-        bmi.bmiHeader.biHeight = -self.h
+        bmi.bmiHeader.biWidth = w
+        bmi.bmiHeader.biHeight = -h
         bmi.bmiHeader.biPlanes = 1
         bmi.bmiHeader.biBitCount = 32
         bmi.bmiHeader.biCompression = BI_RGB
@@ -303,8 +472,7 @@ class KleeMenu:
         self.dib = g.CreateDIBSection(self.hdc, ctypes.byref(bmi), DIB_RGB_COLORS,
                                       ctypes.byref(self.bits), None, 0)
         self.old_bmp = g.SelectObject(self.hdc, self.dib)
-        self.font = g.CreateFontW(-15, 0, 0, 0, 400, 0, 0, 0,
-                                  134, 0, 0, 0, 0, "Microsoft YaHei UI")
+        self._buf_w, self._buf_h = w, h
 
     def _inside(self, x, y):
         return (0 <= x < self.W and 0 <= y < self.h)
@@ -354,8 +522,15 @@ class KleeMenu:
 
     def show(self, x, y, items):
         self.items = items
+        mx = 0
+        for label, _cmd in items:
+            px = sum(15 if ord(ch) > 127 else 8 for ch in str(label))
+            mx = max(mx, px)
+        self.W = max(172, min(320, mx + 44))
         self.h = self.PAD * 2 + self.ITEM_H * len(items)
         self.hover = -1
+        if (self._buf_w, self._buf_h) != (self.W, self.h):
+            self._setup_buffers(self.W, self.h)
         vx, vy, vw, vh = _virtual_bounds()
         x = max(vx, min(x, vx + vw - self.W))
         y = max(vy, min(y, vy + vh - self.h))
@@ -397,11 +572,25 @@ class KleeMenu:
 
 
 class KleePet:
-    def __init__(self, port=17890):
+    def __init__(self, port=17890, extra=False):
         self.port = port
+        self.extra = bool(extra)      # secondary pet spawned from the menu
+        prefs = _load_prefs()
+        try:
+            self.scale = min(2.0, max(0.5, float(prefs.get("scale") or 1.0)))
+        except Exception:
+            self.scale = 1.0
+        self.topmost = bool(prefs.get("topmost", True))
+        self.quiet = bool(prefs.get("quiet", False))
+        self.skin = str(prefs.get("skin") or "")
         self.blob = None
         self.index = None
         self.w = self.h = 0
+        self.foot_row = 233           # last opaque content row (feet/shadow) in a frame
+        self.dpi = 96
+        self.dw = self.dh = 0         # physical window size
+        self.foot_px = 0
+        self.x = self.y = 0           # physical window position
         self.frames = {}          # act -> [(offset, length), ...]
         self._cache = {}          # (act, idx) -> raw BGRA bytes
         self._cur_raw = b""
@@ -413,6 +602,10 @@ class KleePet:
         self.dib = None
         self.bits = None
         self.old_bmp = None
+        self.sdc = None           # scaled target DIB (only when window != frame size)
+        self.sdib = None
+        self.sbits = None
+        self.sold = None
         self.state = "idle"
         self.frame_idx = 0
         self.last_frame_t = 0.0
@@ -443,10 +636,26 @@ class KleePet:
         self.state_map = {}
         self.items = []
         self.voice_ready = False
+        # desktop motion / physics / interaction state
+        self.walk = None              # {'dir': +-1, 'until', 'speed', 't'}
+        self.fly = None               # {'x','y','vx','vy','t','bounces'}
+        self.next_walk_at = time.time() + random.uniform(5.0, 11.0)
+        self._drag_hist = []          # [(t, left, top)] sampled while dragging
+        self._last_click_at = 0.0
+        self.auto_sleep = False       # system-idle doze
+        self._idle_check_t = 0.0
 
     # ---- baked frames ----------------------------------------------------
+    def _frames_path(self):
+        if self.skin:
+            p = os.path.join(SKIN_DIR, self.skin, "frames.bin")
+            if os.path.isfile(p):
+                return p
+        return FRAMES_BIN
+
     def load_frames(self):
-        with open(FRAMES_BIN, "rb") as f:
+        path = self._frames_path()
+        with open(path, "rb") as f:
             self.blob = f.read()
         if self.blob[:4] != b"KPET":
             raise RuntimeError("bad frames.bin magic")
@@ -456,24 +665,44 @@ class KleePet:
         self.index = json.loads(self.blob[14:14 + hlen].decode("utf-8"))
         self.frames = self.index["actions"]
         self.w, self.h = w, h
+        self.foot_row = 233
+        try:
+            self.foot_row = int(self.index.get("foot") or 233)
+        except Exception:
+            self.foot_row = 233
+        if path != FRAMES_BIN:
+            sj = os.path.join(os.path.dirname(path), "skin.json")
+            if os.path.isfile(sj):
+                try:
+                    meta = json.load(open(sj, encoding="utf-8"))
+                    self.foot_row = int(meta.get("foot") or self.foot_row)
+                except Exception:
+                    pass
         base = 14 + hlen
         # fix absolute offsets (stored relative to blob payload)
         for act, locs in self.frames.items():
             self.frames[act] = [[base + o, n] for o, n in locs]
+        for mir, src in MIRROR_SRC.items():
+            if src in self.frames and mir not in self.frames:
+                self.frames[mir] = self.frames[src]
         if "idle" not in self.frames:
             raise RuntimeError("no idle frames")
-        _log("frames loaded: %d actions, %d bytes, %dx%d" %
-             (len(self.frames), len(self.blob), w, h))
+        self._cache.clear()
+        _log("frames loaded: %d actions, %d bytes, %dx%d skin=%r foot=%d" %
+             (len(self.frames), len(self.blob), w, h, self.skin or "", self.foot_row))
 
     def _frame_raw(self, act, idx):
         key = (act, idx)
         raw = self._cache.get(key)
         if raw is None:
-            locs = self.frames.get(act) or self.frames["idle"]
+            src_act = MIRROR_SRC.get(act, act)
+            locs = self.frames.get(src_act) or self.frames["idle"]
             off, n = locs[idx % len(locs)]
             raw = zlib.decompress(self.blob[off:off + n])
             if len(raw) != self.w * self.h * 4:
                 raise RuntimeError("frame size mismatch")
+            if act in MIRROR_SRC:
+                raw = _flip_h(raw, self.w, self.h)
             if len(self._cache) > 48:
                 self._cache.clear()
             self._cache[key] = raw
@@ -483,11 +712,359 @@ class KleePet:
         self._cur_raw = self._frame_raw(act, idx)
         ctypes.memmove(self.bits, self._cur_raw, len(self._cur_raw))
         pt = wintypes.POINT(0, 0)
-        sz = wintypes.SIZE(self.w, self.h)
+        if self.sdc and (self.dw, self.dh) != (self.w, self.h):
+            g.SetStretchBltMode(self.sdc, COLORONCOLOR)   # nearest-neighbour, crisp pixels
+            g.StretchBlt(self.sdc, 0, 0, self.dw, self.dh,
+                         self.hdc, 0, 0, self.w, self.h, SRCCOPY)
+            hdc = self.sdc
+        else:
+            hdc = self.hdc
+        sz = wintypes.SIZE(self.dw, self.dh)
         blend = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
         u.UpdateLayeredWindow(self.hwnd, None, None, ctypes.byref(sz),
-                              self.hdc, ctypes.byref(pt), 0,
+                              hdc, ctypes.byref(pt), 0,
                               ctypes.byref(blend), ULW_ALPHA)
+
+    # ---- geometry: DPI, user scale, placement ----------------------------
+    def _recalc_geom(self):
+        k = (self.dpi or 96) / 96.0
+        self.dw = max(64, int(round(self.w * self.scale * k)))
+        self.dh = max(64, int(round(self.h * self.scale * k)))
+        self.foot_px = int(round(self.foot_row * self.dh / self.h))
+
+    def _free_dibs(self):
+        for dc_a, bmp_a, old_a, bits_a in (("sdc", "sdib", "sold", "sbits"),
+                                           ("hdc", "dib", "old_bmp", "bits")):
+            dc, bmp, old = getattr(self, dc_a), getattr(self, bmp_a), getattr(self, old_a)
+            if dc and old:
+                try:
+                    g.SelectObject(dc, old)
+                except Exception:
+                    pass
+            if bmp:
+                try:
+                    g.DeleteObject(bmp)
+                except Exception:
+                    pass
+            if dc:
+                try:
+                    g.DeleteDC(dc)
+                except Exception:
+                    pass
+            setattr(self, dc_a, None)
+            setattr(self, bmp_a, None)
+            setattr(self, old_a, None)
+            setattr(self, bits_a, None)
+
+    def _make_dib(self, w, h):
+        dc = g.CreateCompatibleDC(None)
+        bmi = BITMAPINFO()
+        bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.bmiHeader.biWidth = w
+        bmi.bmiHeader.biHeight = -h      # top-down
+        bmi.bmiHeader.biPlanes = 1
+        bmi.bmiHeader.biBitCount = 32
+        bmi.bmiHeader.biCompression = BI_RGB
+        bits = P()
+        bmp = g.CreateDIBSection(dc, ctypes.byref(bmi), DIB_RGB_COLORS,
+                                 ctypes.byref(bits), None, 0)
+        old = g.SelectObject(dc, bmp)
+        return dc, bmp, old, bits
+
+    def _setup_dibs(self):
+        self._free_dibs()
+        self.hdc, self.dib, self.old_bmp, self.bits = self._make_dib(self.w, self.h)
+        if (self.dw, self.dh) != (self.w, self.h):
+            self.sdc, self.sdib, self.sold, self.sbits = self._make_dib(self.dw, self.dh)
+
+    def _place(self, x, y, save=False):
+        """Move + resize the window, clamped to the virtual screen."""
+        vx, vy, vw, vh = _virtual_bounds()
+        x = max(vx, min(int(x), vx + vw - self.dw))
+        y = max(vy, min(int(y), vy + vh - self.dh))
+        self.x, self.y = x, y
+        if self.hwnd:
+            u.SetWindowPos(self.hwnd, None, x, y, self.dw, self.dh,
+                           SWP_NOZORDER | SWP_NOACTIVATE)
+        if save and not self.extra:
+            _save_pos(x, y)
+
+    def _move_to(self, x, y):
+        """Position-only move used by walking / physics."""
+        vx, vy, vw, vh = _virtual_bounds()
+        x = max(vx, min(int(x), vx + vw - self.dw))
+        y = int(y)
+        if x == self.x and y == self.y:
+            return
+        self.x, self.y = x, y
+        if self.hwnd:
+            u.SetWindowPos(self.hwnd, None, x, y, 0, 0,
+                           SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+
+    def _relayout(self, new_scale=None, new_dpi=None):
+        """Apply a new scale / DPI and keep the feet anchored on screen."""
+        old_dw, old_foot = self.dw, self.foot_px
+        if new_scale is not None:
+            self.scale = max(0.5, min(2.0, float(new_scale)))
+        if new_dpi is not None:
+            self.dpi = int(new_dpi) or 96
+        self._recalc_geom()
+        self._setup_dibs()
+        nx = self.x + (old_dw - self.dw) // 2
+        ny = self.y + old_foot - self.foot_px
+        self._place(nx, ny)
+        _log("relayout scale=%d%% dpi=%d dw=%d dh=%d" %
+             (int(round(self.scale * 100)), self.dpi, self.dw, self.dh))
+
+    def _apply_topmost(self):
+        if not self.hwnd:
+            return
+        hf = P(HWND_TOPMOST) if self.topmost else P(HWND_NOTOPMOST)
+        u.SetWindowPos(self.hwnd, hf, 0, 0, 0, 0,
+                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+
+    def _save_pref(self, key, value):
+        if self.extra:
+            return
+        d = _load_prefs()
+        d[key] = value
+        _save_prefs(d)
+
+    def _next_scale(self, step):
+        scales = (0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
+        if step > 0:
+            for sc in scales:
+                if sc > self.scale + 0.01:
+                    return sc
+            return scales[-1]
+        for sc in reversed(scales):
+            if sc < self.scale - 0.01:
+                return sc
+        return scales[0]
+
+    def _cycle_skin(self):
+        skins = [""] + _list_skins()
+        try:
+            i = skins.index(self.skin if self.skin in skins else "")
+        except ValueError:
+            i = 0
+        nxt = skins[(i + 1) % len(skins)]
+        old_skin, old_dw, old_foot = self.skin, self.dw, self.foot_px
+        try:
+            old_w = self.w
+            self.skin = nxt
+            self.load_frames()
+            self._recalc_geom()
+            self._setup_dibs()
+            nx = self.x + (old_dw - self.dw) // 2
+            ny = self.y + old_foot - self.foot_px
+            self._place(nx, ny)
+            self._save_pref("skin", self.skin)
+            self.last_act = None      # force frame reset
+            _log("skin -> %r (%dx%d)" % (self.skin or "default", self.w, self.h))
+        except Exception as e:
+            _log("skin switch failed (%r): %r" % (nxt, e))
+            self.skin = old_skin
+            try:
+                self.load_frames()
+                self._recalc_geom()
+                self._setup_dibs()
+            except Exception:
+                pass
+
+    def _on_dpi_changed(self, wp, lp):
+        try:
+            ndpi = int(wp) & 0xFFFF
+            self._relayout(new_dpi=ndpi)
+            if lp:
+                rr = ctypes.cast(ctypes.c_void_p(lp), ctypes.POINTER(wintypes.RECT)).contents
+                self._place(rr.left, rr.top)
+            _log("DPICHANGED dpi=%d dw=%d dh=%d" % (self.dpi, self.dw, self.dh))
+        except Exception as e:
+            _log("dpi change error: %r" % (e,))
+        return 0
+
+    # ---- desktop motion: walking, throw physics, window ledges ----------
+    def _landing_surface(self, px, feet_y, feet_next):
+        """Top edge (y) of a visible window near the falling feet (from 40px
+        above up to the next predicted step below); None when there is none."""
+        hits = []
+        lo = int(feet_y) - 40
+        hi = int(feet_next) + 4
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, P, P)
+        def _cb(hw, lp):
+            try:
+                if hw == self.hwnd or (self.menu and hw == self.menu.hwnd):
+                    return True
+                if not u.IsWindowVisible(hw):
+                    return True
+                r = wintypes.RECT()
+                if not u.GetWindowRect(hw, ctypes.byref(r)):
+                    return True
+                if r.right - r.left < 80 or r.bottom - r.top < 40:
+                    return True
+                if not (r.left < px < r.right):
+                    return True
+                if lo <= r.top <= hi:
+                    cls = ctypes.create_unicode_buffer(48)
+                    u.GetClassNameW(hw, cls, 48)
+                    if cls.value not in ("Progman", "WorkerW", "Shell_TrayWnd",
+                                         "Shell_SecondaryTrayWnd"):
+                        hits.append(int(r.top))
+            except Exception:
+                pass
+            return True
+
+        try:
+            u.EnumWindows(_cb, 0)
+        except Exception:
+            pass
+        return min(hits) if hits else None
+
+    def _phys_tick(self, now):
+        f = self.fly
+        if not f:
+            return
+        dt = max(0.0, min(0.08, now - f["t"]))
+        f["t"] = now
+        f["vy"] += GRAV * dt
+        nx = f["x"] + f["vx"] * dt
+        ny = f["y"] + f["vy"] * dt
+        vx0, vy0, vw0, vh0 = _virtual_bounds()
+        if nx < vx0:
+            nx = vx0
+            f["vx"] = -f["vx"] * 0.45
+        elif nx > vx0 + vw0 - self.dw:
+            nx = vx0 + vw0 - self.dw
+            f["vx"] = -f["vx"] * 0.45
+        if f["vy"] > 0:
+            feet = ny + self.foot_px
+            feet_next = feet + f["vy"] * 0.065 + 4
+            px = int(nx) + self.dw // 2
+            hit = self._landing_surface(px, feet, feet_next)
+            if hit is None:
+                floor = _work_area()[3]
+                if feet_next >= floor:
+                    hit = floor
+            if hit is not None and feet >= hit - 1:
+                ny = hit - self.foot_px
+                if f["vy"] > 560 and f["bounces"] < 1:
+                    f["bounces"] += 1
+                    f["vy"] = -f["vy"] * 0.30
+                    f["vx"] *= 0.65
+                    f["x"], f["y"] = nx, ny
+                    self._move_to(nx, ny)
+                    _log("THROW bounce vy=%.0f" % f["vy"])
+                    return
+                self.fly = None
+                self._move_to(nx, ny)
+                if not self.extra:
+                    _save_pos(self.x, self.y)
+                self.next_walk_at = now + random.uniform(3.0, 8.0)
+                _log("THROW landed at (%d,%d)" % (self.x, self.y))
+                return
+        f["x"], f["y"] = nx, ny
+        self._move_to(nx, ny)
+
+    def _on_drag_end(self):
+        """WM_EXITSIZEMOVE: remember position; a flung pet turns into a throw."""
+        if not self.hwnd:
+            return
+        r = wintypes.RECT()
+        if not u.GetWindowRect(self.hwnd, ctypes.byref(r)):
+            return
+        self.x, self.y = r.left, r.top
+        now = time.time()
+        if not self.extra:
+            _save_pos(r.left, r.top)
+        hist = [h for h in self._drag_hist if now - h[0] <= 0.30]
+        self._drag_hist = []
+        if len(hist) >= 2 and self.state == "idle":
+            t0, x0, y0 = hist[0]
+            t1, x1, y1 = hist[-1]
+            dt = max(0.016, t1 - t0)
+            vx = (x1 - x0) / dt
+            vy = (y1 - y0) / dt
+            if abs(vx) + abs(vy) > FLY_MIN_SPEED:
+                vx = max(-1400.0, min(1400.0, vx))
+                vy = max(-1400.0, min(1400.0, vy))
+                self.walk = None
+                self.rand_act = None
+                self.auto_sleep = False
+                self.fly = {"x": float(r.left), "y": float(r.top), "vx": vx, "vy": vy,
+                            "t": now, "bounces": 0}
+                _log("THROW vx=%.0f vy=%.0f from (%d,%d)" % (vx, vy, r.left, r.top))
+
+    def _maybe_start_walk(self, now):
+        if self.quiet or self.auto_sleep or self.state != "idle":
+            return False
+        if self.rand_act or self.fly or self.walk or self._down:
+            return False
+        dirn = random.choice((-1, 1))
+        toward = False
+        try:
+            pt = wintypes.POINT()
+            if u.GetCursorPos(ctypes.byref(pt)):
+                d = pt.x - (self.x + self.dw // 2)
+                if random.random() < 0.5 and 80 < abs(d) < 700:
+                    dirn = 1 if d > 0 else -1
+                    toward = True
+        except Exception:
+            pass
+        dur = random.uniform(3.2, 7.5)
+        # only a pet that actually stands on something (floor / a window top)
+        # will fall off a ledge later; freely placed (floating) pets stay put.
+        feet = self.y + self.foot_px
+        floor = _work_area()[3]
+        on_ledge = feet >= floor - 6
+        if not on_ledge:
+            hit = self._landing_surface(self.x + self.dw // 2, feet, feet)
+            on_ledge = hit is not None and abs(feet - hit) <= 6
+        self.walk = {"dir": dirn, "until": now + dur, "t": now, "on_ledge": on_ledge,
+                     "probe_t": now,
+                     "speed": WALK_SPEED * (1.15 if toward else random.uniform(0.88, 1.1))}
+        self.next_rand_at = max(self.next_rand_at, now + dur + 2.0)
+        _log("WALK start dir=%d dur=%.1f%s" % (dirn, dur, " ->cursor" if toward else ""))
+        return True
+
+    def _walk_tick(self, now):
+        w = self.walk
+        if not w:
+            return
+        if (now >= w["until"] or self.state != "idle" or self._down
+                or self.rand_act or self.fly or self.quiet or self.auto_sleep):
+            self.walk = None
+            if not self.extra:
+                _save_pos(self.x, self.y)
+            self.next_walk_at = now + random.uniform(9.0, 24.0)
+            _log("WALK stop")
+            return
+        dt = max(0.0, min(0.06, now - w["t"]))
+        w["t"] = now
+        if w.get("on_ledge") and now - w.get("probe_t", 0.0) >= 0.3:
+            w["probe_t"] = now
+            feet = self.y + self.foot_px
+            floor = _work_area()[3]
+            if feet < floor - 6:
+                hit = self._landing_surface(self.x + self.dw // 2, feet, feet)
+                if hit is None or abs(feet - hit) > 6:
+                    self.walk = None
+                    self.fly = {"x": float(self.x), "y": float(self.y), "vx": 0.0,
+                                "vy": 0.0, "t": now, "bounces": 0}
+                    _log("WALK ledge -> fall")
+                    return
+        vx0, vy0, vw0, vh0 = _virtual_bounds()
+        nx = self.x + w["dir"] * w["speed"] * dt
+        if nx <= vx0:
+            nx = vx0
+            w["dir"] = 1
+            _log("WALK turn at left edge")
+        elif nx >= vx0 + vw0 - self.dw:
+            nx = vx0 + vw0 - self.dw
+            w["dir"] = -1
+            _log("WALK turn at right edge")
+        self._move_to(int(round(nx)), self.y)
 
     # ---- voice -----------------------------------------------------------
     def speak(self, kind, min_gap=5.0):
@@ -575,6 +1152,12 @@ class KleePet:
             return None
 
     def _start_random(self, now):
+        if self.auto_sleep or self.quiet:
+            return
+        if self.walk:
+            self.walk = None
+            if not self.extra:
+                _save_pos(self.x, self.y)
         pool = [r for r in RANDOM_ACTS if r[0] in self.frames]
         if not pool:
             self.next_rand_at = now + 6.0
@@ -604,7 +1187,31 @@ class KleePet:
         self.rand_until = max(now + dur, now + vlen + 0.15)
         self.next_rand_at = max(self.rand_until, self.voice_until) + random.uniform(2.5, 5.0)
 
+    def _on_click(self, now):
+        """A plain release: single click plays a random act, double click an easter egg."""
+        if now - self._last_click_at < 0.42:
+            self._last_click_at = 0.0
+            self._double_click(now)
+        else:
+            self._last_click_at = now
+            self._play_click_act()
+
+    def _double_click(self, now):
+        pool = [a for a in ("celebrate", "bomb", "clover", "dodoco") if a in self.frames]
+        if not pool:
+            return
+        act = random.choice(pool)
+        self.walk = None
+        self.auto_sleep = False
+        self.rand_act = act
+        vlen = self.speak("done" if act == "celebrate" else "click", min_gap=2.0)
+        self.rand_until = max(now + 2.0, now + vlen + 0.15)
+        self.next_rand_at = max(self.rand_until, self.voice_until) + random.uniform(2.5, 5.0)
+        _log("DOUBLE-CLICK -> %s" % act)
+
     def _play_click_act(self, voice=True):
+        self.walk = None
+        self.auto_sleep = False
         pool = [a for a in CLICK_ACTS if a in self.frames]
         if not pool:
             return
@@ -673,15 +1280,32 @@ class KleePet:
                 self.prev_active = active
             if busy:
                 self.rand_act = None
-            elif now > self.celebrate_until and self.rand_act is None and now >= self.next_rand_at:
+            elif (now > self.celebrate_until and self.rand_act is None and not self.walk
+                  and now >= self.next_rand_at):
                 self._start_random(now)
             self._stop.wait(0.8)
 
     def _tick(self):
         now = time.time()
+        if getattr(self, "_re_topmost", False):
+            self._re_topmost = False
+            self._apply_topmost()
+        # system-wide idle doze: no input for IDLE_SLEEP_SEC -> doze off; any input wakes her
+        if now - self._idle_check_t > 1.0:
+            self._idle_check_t = now
+            idle_s = _last_input_idle()
+            if (idle_s >= IDLE_SLEEP_SEC and self.state == "idle" and not self.rand_act
+                    and not self.walk and not self.fly and not self._down and not self.quiet):
+                if not self.auto_sleep:
+                    self.auto_sleep = True
+                    _log("IDLE sleep on (%.0fs without input)" % idle_s)
+            elif idle_s < 2.0 and self.auto_sleep:
+                self.auto_sleep = False
+                _log("IDLE sleep off (input)")
         if self.rand_act and now >= self.rand_until:
             self.rand_act = None
-        if self.state == "idle" and not self.rand_act and now >= self.last_blink_t + BLINK_EVERY:
+        if (self.state == "idle" and not self.rand_act and not self.auto_sleep
+                and not self.walk and now >= self.last_blink_t + BLINK_EVERY):
             self.last_blink_t = now
             self.blink_until = now + BLINK_MS / 1000.0
         # Drag only after real pointer travel (>10px); small WM_NCHITTEST /
@@ -693,26 +1317,48 @@ class KleePet:
                     u.GetCursorPos(ctypes.byref(pt))
                     if abs(pt.x - self._down[0]) + abs(pt.y - self._down[1]) > 10:
                         self._down = (self._down[0], self._down[1], True)
+                        self.walk = None
             else:
                 # Native caption drag may swallow WM_NCLBUTTONUP.  Always clear
                 # _down on release so the drag animation can't get stuck.
                 was_drag = self._down[2]
                 self._down = None
                 if not was_drag:
-                    self._play_click_act()
+                    self._on_click(now)
+        if self._down and self._down[2] and self.hwnd:
+            r = wintypes.RECT()
+            if u.GetWindowRect(self.hwnd, ctypes.byref(r)):
+                self._drag_hist.append((now, r.left, r.top))
+                if len(self._drag_hist) > 12:
+                    del self._drag_hist[0]
+        # throw / fall physics, then autonomous strolling
+        self._phys_tick(now)
+        if self.walk:
+            self._walk_tick(now)
+        elif (not self.fly and not self.rand_act and not self.auto_sleep and not self._down
+              and self.state == "idle" and now >= self.next_walk_at):
+            if not self._maybe_start_walk(now):
+                self.next_walk_at = now + 2.5
         if self._down and self._down[2]:
             act = "drag"
+        elif self.fly:
+            act = "jump" if "jump" in self.frames else "drag"
+        elif self.walk:
+            act = "walk" if self.walk["dir"] > 0 else "walk_l"
         elif self.rand_act:
             act = self.rand_act
+        elif self.auto_sleep:
+            act = "sleep" if "sleep" in self.frames else "idle"
         elif self.state == "idle" and now < self.blink_until:
             act = "blink"
         else:
             act = self.state
         # Final choke point: nothing in the display pipeline may flip left<->right
         # in one step, regardless of whether the act came from a bag, download
-        # state, click, or drag end.
+        # state, click, or drag end.  Walking may turn around freely.
         prev = getattr(self, "last_act", None)
-        if prev and (act == MIRROR_OF.get(prev) or act in _opposite_facing(prev)):
+        if prev and not (act in WALK_ACTS and prev in WALK_ACTS) \
+                and (act == MIRROR_OF.get(prev) or act in _opposite_facing(prev)):
             _log("MIRROR blocked %s -> %s" % (prev, act))
             act = prev
         fl = self.frames.get(act) or self.frames["idle"]
@@ -750,14 +1396,40 @@ class KleePet:
                     _GLOBAL_ALIASES.discard(self._alias)
                     self._alias = None
             _log("MENU mute=%s" % self.muted)
+        elif cmd == MENU_TOP:
+            self.topmost = not self.topmost
+            self._apply_topmost()
+            self._save_pref("topmost", self.topmost)
+            _log("MENU topmost=%s" % self.topmost)
+        elif cmd == MENU_BIGGER:
+            self._relayout(new_scale=self._next_scale(+1))
+            self._save_pref("scale", self.scale)
+        elif cmd == MENU_SMALLER:
+            self._relayout(new_scale=self._next_scale(-1))
+            self._save_pref("scale", self.scale)
+        elif cmd == MENU_QUIET:
+            self.quiet = not self.quiet
+            self._save_pref("quiet", self.quiet)
+            _log("MENU quiet=%s" % self.quiet)
+        elif cmd == MENU_AUTOSTART:
+            if _autostart_set(not _autostart_get(), self.port):
+                _log("MENU autostart=%s" % _autostart_get())
+            else:
+                _log("MENU autostart toggle failed")
+        elif cmd == MENU_SPAWN:
+            spawn_extra_pet(self.port)
+        elif cmd == MENU_SKIN:
+            self._cycle_skin()
         elif cmd == MENU_RESET:
-            vx, vy, vw, vh = _virtual_bounds()
-            x, y = vx + vw - self.w - 28, vy + vh - self.h - 72
-            u.SetWindowPos(self.hwnd, None, max(vx, x), max(vy, y), 0, 0, 0x0001 | 0x0004)
-            _save_pos(max(vx, x), max(vy, y))
+            wa = _work_area()
+            self._place(wa[2] - self.dw - 28, wa[3] - self.dh - 40, save=True)
+            _log("MENU reset -> (%d,%d)" % (self.x, self.y))
         elif cmd == MENU_EXIT:
-            self._notify_pet_off()
-            u.PostMessageW(self.hwnd, WM_DESTROY, 0, 0)
+            if self.extra:
+                u.PostMessageW(self.hwnd, WM_DESTROY, 0, 0)
+            else:
+                self._notify_pet_off()
+                u.PostMessageW(self.hwnd, WM_DESTROY, 0, 0)
 
     def _menu(self):
         if self.menu is None:
@@ -766,7 +1438,17 @@ class KleePet:
         u.GetCursorPos(ctypes.byref(pt))
         items = [("打开 KLEE", MENU_OPEN), ("可莉说一句", MENU_POKE),
                  ("开启语音" if self.muted else "静音", MENU_MUTE),
-                 ("复位位置", MENU_RESET), ("退出桌宠", MENU_EXIT)]
+                 ("取消置顶" if self.topmost else "置顶显示", MENU_TOP),
+                 ("放大（当前 %d%%）" % int(round(self.scale * 100)), MENU_BIGGER),
+                 ("缩小", MENU_SMALLER),
+                 ("安静模式：%s" % ("开" if self.quiet else "关"), MENU_QUIET),
+                 ("开机自启：%s" % ("开" if _autostart_get() else "关"), MENU_AUTOSTART)]
+        skins = _list_skins()
+        if skins:
+            items.append(("换皮肤：%s" % (self.skin or "默认"), MENU_SKIN))
+        items.append(("再来一只可莉", MENU_SPAWN))
+        items.append(("复位位置", MENU_RESET))
+        items.append(("退出桌宠", MENU_EXIT))
         self.menu.show(pt.x, pt.y, items)
 
     def open_klee(self):
@@ -821,7 +1503,7 @@ class KleePet:
             return 0
         if msg in (WM_LBUTTONUP, WM_NCLBUTTONUP):
             if self._down and not self._down[2]:
-                self._play_click_act()
+                self._on_click(time.time())
             self._down = None
             return 0
         if msg in (WM_RBUTTONUP, WM_NCRBUTTONUP):
@@ -829,10 +1511,13 @@ class KleePet:
             return 0
         if msg == WM_EXITSIZEMOVE:
             if not self._stop.is_set() and self.hwnd:
-                r = wintypes.RECT()
-                u.GetWindowRect(self.hwnd, ctypes.byref(r))
-                _save_pos(r.left, r.top)
+                try:
+                    self._on_drag_end()
+                except Exception as e:
+                    _log("drag end error: %r" % (e,))
             return 0
+        if msg == WM_DPICHANGED:
+            return self._on_dpi_changed(wp, lp)
         if msg == WM_TIMER and wp == 1:
             self._tick()
             return 0
@@ -864,7 +1549,15 @@ class KleePet:
             k32.CreateMutexW(None, True, "KLEE_PixelPet_SingleInstance")
             if k32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
                 return
-        self.load_frames()
+        try:
+            self.load_frames()
+        except Exception:
+            if self.skin:      # broken user skin -> fall back to the built-in pack
+                _log("skin load failed, revert skin=%r" % (self.skin,))
+                self.skin = ""
+                self.load_frames()
+            else:
+                raise
         if os.path.isfile(CATALOG_JSON):
             try:
                 self.catalog = json.load(open(CATALOG_JSON, encoding="utf-8"))
@@ -886,43 +1579,42 @@ class KleePet:
             _log("RegisterClassW failed: %d" % k32.GetLastError())
             return
         self.hwnd = u.CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             self._cls_name, "KLEE Pixel Pet", WS_POPUP,
             0, 0, self.w, self.h, None, None, cls.hInstance, None)
         if not self.hwnd:
             _log("CreateWindowExW failed")
             return
-        self.hdc = g.CreateCompatibleDC(None)
-        bmi = BITMAPINFO()
-        bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-        bmi.bmiHeader.biWidth = self.w
-        bmi.bmiHeader.biHeight = -self.h      # top-down
-        bmi.bmiHeader.biPlanes = 1
-        bmi.bmiHeader.biBitCount = 32
-        bmi.bmiHeader.biCompression = BI_RGB
-        self.bits = P()
-        self.dib = g.CreateDIBSection(self.hdc, ctypes.byref(bmi), DIB_RGB_COLORS,
-                                      ctypes.byref(self.bits), None, 0)
-        self.old_bmp = g.SelectObject(self.hdc, self.dib)
-        # DPI-aware size: keep logical size ~288x264 across 100%/125%/150%
+        # per-monitor DPI aware: keep the logical size constant (288x264 @100%),
+        # so 125% / 150% screens get a proportionally larger physical window
         dpi = u.GetDpiForWindow(self.hwnd) or 96
-        k = dpi / 96.0
-        dw, dh = int(round(self.w / k)), int(round(self.h / k))
+        self.dpi = int(dpi)
+        self._recalc_geom()
+        self._setup_dibs()
         vx, vy, vw, vh = _virtual_bounds()
-        px, py = _load_pos()
-        if px < 0 or py < 0:
-            px, py = vx + vw - dw - 28, vy + vh - dh - 72
-        px = max(vx, min(px, vx + vw - dw))
-        py = max(vy, min(py, vy + vh - dh))
-        u.SetWindowPos(self.hwnd, None, px, py, dw, dh, 0x0004)
+        if self.extra:
+            px = random.randint(vx + vw // 4, max(vx + vw // 4 + 1, vx + vw - self.dw - 40))
+            py = random.randint(vy + vh // 3, max(vy + vh // 3 + 1, vy + vh - self.dh - 40))
+        else:
+            px, py = _load_pos()
+            if px < 0 or py < 0:
+                wa = _work_area()
+                px, py = wa[2] - self.dw - 28, wa[3] - self.dh - 40
+        self._place(px, py)
         self.menu = KleeMenu(self._dispatch_menu)
         self._render("idle", 0)
         u.ShowWindow(self.hwnd, 4)      # SW_SHOWNOACTIVATE
+        if self.topmost:
+            self._apply_topmost()
+            self._re_topmost = True     # one more pass on first tick (z-order settle)
+        with _ALL_LOCK:
+            _ALL_PETS.append(self)
         threading.Thread(target=self._poll_loop, daemon=True).start()
         self._play_click_act(voice=False)   # visible motion right on enable
         self.speak("greet", min_gap=0)
         u.SetTimer(self.hwnd, 1, 60, None)
-        _log("pet started pid=%d voice=%s" % (os.getpid(), self.voice_ready))
+        _log("pet started pid=%d voice=%s extra=%s dpi=%d scale=%.2f"
+             % (os.getpid(), self.voice_ready, self.extra, self.dpi, self.scale))
         msg = wintypes.MSG()
         while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             u.TranslateMessage(ctypes.byref(msg))
@@ -931,6 +1623,12 @@ class KleePet:
 
     def stop(self):
         self._stop.set()
+        with _ALL_LOCK:
+            if self in _ALL_PETS:
+                try:
+                    _ALL_PETS.remove(self)
+                except ValueError:
+                    pass
         with self._voice_lock:
             if self._alias:
                 mm.mciSendStringW("stop " + self._alias, None, 0, None)
@@ -940,15 +1638,10 @@ class KleePet:
         if self.hwnd:
             if u.IsWindow(self.hwnd):
                 r = wintypes.RECT()
-                if u.GetWindowRect(self.hwnd, ctypes.byref(r)):
+                if u.GetWindowRect(self.hwnd, ctypes.byref(r)) and not self.extra:
                     _save_pos(r.left, r.top)
                 u.DestroyWindow(self.hwnd)
-        if self.hdc:
-            if self.old_bmp:
-                g.SelectObject(self.hdc, self.old_bmp)
-            if self.dib:
-                g.DeleteObject(self.dib)
-            g.DeleteDC(self.hdc)
+        self._free_dibs()
         if self._cls_name:
             try:
                 u.UnregisterClassW(self._cls_name, k32.GetModuleHandleW(None))
@@ -967,6 +1660,31 @@ class KleePet:
                 pass
             self.menu = None
         _log("pet stopped")
+
+
+def spawn_extra_pet(port):
+    """Spawn one more KleePet (menu: 再来一只可莉), capped at MAX_PETS."""
+    with _ALL_LOCK:
+        alive = [p for p in _ALL_PETS if not p._stop.is_set()]
+        if len(alive) >= MAX_PETS:
+            return False
+    inst = KleePet(port=port, extra=True)
+    t = threading.Thread(target=inst.start, kwargs={"single_instance": False},
+                         name="klee-pet-extra", daemon=True)
+    t.start()
+    _log("spawn extra pet (now %d)" % (len(alive) + 1))
+    return True
+
+
+def stop_all_pets():
+    """Stop every live pet instance (primary + spawned extras)."""
+    with _ALL_LOCK:
+        pets = list(_ALL_PETS)
+    for p in pets:
+        try:
+            p.request_stop()
+        except Exception:
+            pass
 
 
 def main():
