@@ -115,16 +115,19 @@ MENU_SKIN = 1012
 
 FRAME_MS = 220
 SPEED = {"idle": 150, "blink": 100, "walk": 130, "walk_l": 130, "run": 100, "run_l": 100,
+         "walk_side": 145, "walk_side_l": 145,
          "side_run": 100, "side_run_l": 100, "jump": 85, "celebrate": 95,
          "drag": 100, "sleep": 300, "turn": 100, "talk": 160,
          "dodoco": 120, "bomb": 95, "clover": 110, "jail": 110,
          "wave": 140, "yawn": 230}
 # Pseudo-actions that are horizontal mirrors of an existing action, generated
-# at load time.  walk only exists facing right; walk_l lets her stroll left.
-MIRROR_SRC = {"walk_l": "walk"}
-# Strolling now uses the side-on run frames (side_run faces right, side_run_l
-# left) played at a slow cadence — the old front-facing walk looked odd.
-WALK_ACTS = ("side_run", "side_run_l")
+# at load time.
+MIRROR_SRC = {"walk_l": "walk", "walk_side_l": "walk_side"}
+# Strolling uses `walk_side` — the side-on jog frames re-centred in place
+# (baked into frames.bin).  The old side_run / walk / run performance frames
+# sweep the character 77<->210px across the frame and MUST NOT drive real
+# desktop walking, or the pet flickers wildly inside the window.
+WALK_ACTS = ("walk_side", "walk_side_l")
 RANDOM_ACTS = [
     ("jump", 1.5, 4, ""), ("celebrate", 1.8, 2, "done"),
     ("run", 1.6, 2, ""), ("run_l", 1.6, 2, ""),
@@ -1348,7 +1351,10 @@ class KleePet:
         elif self.fly:
             act = "jump" if "jump" in self.frames else "drag"
         elif self.walk:
-            act = "side_run" if self.walk["dir"] > 0 else "side_run_l"
+            if "walk_side" in self.frames:
+                act = "walk_side" if self.walk["dir"] > 0 else "walk_side_l"
+            else:                       # older skin without walk_side: fall back
+                act = "side_run" if self.walk["dir"] > 0 else "side_run_l"
         elif self.rand_act:
             act = self.rand_act
         elif self.auto_sleep:

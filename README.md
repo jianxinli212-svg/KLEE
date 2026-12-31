@@ -5,7 +5,7 @@
 **粘贴分享链接 → 勾选文件 → 多直链并行下载** ⚡
 免登录 · 免解析站 · 不限文件大小 · 单文件 exe 免安装 · 全免费
 
-![KLEE](https://img.shields.io/badge/version-v1.15.8-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
+![KLEE](https://img.shields.io/badge/version-v1.15.9-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
 
 > 「锵锵——下载完成！」 🎀 可莉陪你把每一份分享稳稳下完 ~
 
@@ -234,6 +234,13 @@
 | `.github/workflows/release.yml` | push 标签自动构建发布的 CI |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png / **tutorial.mp4 内置演示视频**） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.15.9 更新（修复行走“到处闪”：新烘焙居中侧身走帧 `walk_side`）
+
+- **根因**：`side_run` / `walk` / `run` 这些“舞台表演帧”自带大幅**画内位移**（角色在画框里 77↔210px 来回横跳、walk 82→202 单趟扫过）。v1.15.8 拿 `side_run` 当桌面行走帧后，窗口虽然平滑慢走，人影却在画框里疯狂左右闪（200% 放大后横跳幅度 ~260px）——“走一段闪回再走一次”也是它
+- **修复**：从 `side_run` 取单程 12 帧，逐帧把角色（有色像素中位中心）重对齐到画布正中 x=144，烘焙成新动作 **`walk_side`**（原地侧身小跑，带速度线/扬尘位移归零）；向左走用运行时镜像 `walk_side_l`；桌面行走 = 居中侧身小跑 + 窗口平滑位移（~70px/s）+ 撞边回头
+- **验证**：200% 缩放下行走连拍 15 张，角色画内中心 286~287px（画幅中心 288，跨度 1px，修前 133px 横跳）；窗口 50ms 采样匀速平滑
+- `frames.bin` 527,709 → 546,420 B（20 动作，含 `walk_side`）；旧皮肤若缺该动作自动回退 side_run
 
 ## v1.15.8 更新（桌宠修复：放大后右键失灵 / 行走改侧身 / 抛掷更流畅）
 
