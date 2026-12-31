@@ -11,6 +11,7 @@ off by default, enabled from Settings -> 像素桌宠（测试功能）.
 import array
 import ctypes
 import json
+import math
 import os
 import random
 import struct
@@ -127,7 +128,10 @@ MIRROR_SRC = {"walk_l": "walk", "walk_side_l": "walk_side"}
 # (baked into frames.bin).  The old side_run / walk / run performance frames
 # sweep the character 77<->210px across the frame and MUST NOT drive real
 # desktop walking, or the pet flickers wildly inside the window.
-WALK_ACTS = ("walk_side", "walk_side_l")
+WALK_ACTS = ("walk_side", "walk_side_l", "walk")
+# 角色在 288 帧内的几何: 身体中心 x≈138, 半宽≈52, 头顶≈距顶 62 行 → 用于贴边与顶边余量
+EDGE_X0 = 86          # 138 - 52, 窗口允许溢出屏幕边缘的幅度(让身体能真正贴到屏幕边)
+EDGE_Y0 = 62          # 头顶到窗口顶的余量(向上走/放置时不至于头顶出屏)
 RANDOM_ACTS = [
     ("jump", 1.5, 4, ""), ("celebrate", 1.8, 2, "done"),
     ("run", 1.6, 2, ""), ("run_l", 1.6, 2, ""),
@@ -591,7 +595,8 @@ class KleePet:
         self.blob = None
         self.index = None
         self.w = self.h = 0
-        self.foot_row = 233           # last opaque content row (feet/shadow) in a frame
+        self.foot_row = 200           # last opaque content row (feet) in a frame
+        self.edge_x = self.edge_y = 0
         self.dpi = 96
         self.dw = self.dh = 0         # physical window size
         self.foot_px = 0
@@ -670,11 +675,11 @@ class KleePet:
         self.index = json.loads(self.blob[14:14 + hlen].decode("utf-8"))
         self.frames = self.index["actions"]
         self.w, self.h = w, h
-        self.foot_row = 233
+        self.foot_row = 200
         try:
-            self.foot_row = int(self.index.get("foot") or 233)
+            self.foot_row = int(self.index.get("foot") or 200)
         except Exception:
-            self.foot_row = 233
+            self.foot_row = 200
         if path != FRAMES_BIN:
             sj = os.path.join(os.path.dirname(path), "skin.json")
             if os.path.isfile(sj):
@@ -736,6 +741,10 @@ class KleePet:
         self.dw = max(64, int(round(self.w * self.scale * k)))
         self.dh = max(64, int(round(self.h * self.scale * k)))
         self.foot_px = int(round(self.foot_row * self.dh / self.h))
+        # how far the window may slide past a screen edge so the BODY (not the
+        # invisible frame margin) touches the edge
+        self.edge_x = int(round(EDGE_X0 * self.dw / self.w))
+        self.edge_y = int(round(EDGE_Y0 * self.dh / self.h))
 
     def _free_dibs(self):
         for dc_a, bmp_a, old_a, bits_a in (("sdc", "sdib", "sold", "sbits"),
@@ -783,9 +792,10 @@ class KleePet:
             self.sdc, self.sdib, self.sold, self.sbits = self._make_dib(self.dw, self.dh)
 
     def _place(self, x, y, save=False):
-        """Move + resize the window, clamped to the virtual screen."""
+        """Move + resize the window, clamped so the body can reach the edges."""
         vx, vy, vw, vh = _virtual_bounds()
-        x = max(vx, min(int(x), vx + vw - self.dw))
+        ex = self.edge_x
+        x = max(vx - ex, min(int(x), vx + vw - self.dw + ex))
         y = max(vy, min(int(y), vy + vh - self.dh))
         self.x, self.y = x, y
         if self.hwnd:
@@ -795,9 +805,10 @@ class KleePet:
             _save_pos(x, y)
 
     def _move_to(self, x, y):
-        """Position-only move used by walking / physics."""
+        """Position-only move used by walking / physics (body-edge aware)."""
         vx, vy, vw, vh = _virtual_bounds()
-        x = max(vx, min(int(x), vx + vw - self.dw))
+        ex = self.edge_x
+        x = max(vx - ex, min(int(x), vx + vw - self.dw + ex))
         y = int(y)
         if x == self.x and y == self.y:
             return
@@ -939,11 +950,12 @@ class KleePet:
         nx = f["x"] + f["vx"] * dt
         ny = f["y"] + f["vy"] * dt
         vx0, vy0, vw0, vh0 = _virtual_bounds()
-        if nx < vx0:
-            nx = vx0
+        ex = self.edge_x
+        if nx < vx0 - ex:
+            nx = vx0 - ex
             f["vx"] = -f["vx"] * 0.45
-        elif nx > vx0 + vw0 - self.dw:
-            nx = vx0 + vw0 - self.dw
+        elif nx > vx0 + vw0 - self.dw + ex:
+            nx = vx0 + vw0 - self.dw + ex
             f["vx"] = -f["vx"] * 0.45
         if f["vy"] > 0:
             feet = ny + self.foot_px
@@ -1008,31 +1020,29 @@ class KleePet:
             return False
         if self.rand_act or self.fly or self.walk or self._down:
             return False
-        dirn = random.choice((-1, 1))
+        # 8-way strolling: screen coords (y down), diagonals normalised to unit speed
+        dirs = ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))
+        dx, dy = random.choice(dirs)
         toward = False
         try:
             pt = wintypes.POINT()
             if u.GetCursorPos(ctypes.byref(pt)):
-                d = pt.x - (self.x + self.dw // 2)
-                if random.random() < 0.5 and 80 < abs(d) < 700:
-                    dirn = 1 if d > 0 else -1
+                cdx = pt.x - (self.x + self.dw // 2)
+                cdy = pt.y - (self.y + self.foot_px)
+                d2 = cdx * cdx + cdy * cdy
+                if random.random() < 0.5 and 80 * 80 < d2 < 850 * 850:
+                    k = int(round(math.atan2(cdy, cdx) / (math.pi / 4.0))) % 8
+                    dx, dy = dirs[k]
                     toward = True
         except Exception:
             pass
+        spd = WALK_SPEED * (1.12 if toward else random.uniform(0.88, 1.1))
+        if dx and dy:
+            spd *= 0.7071
         dur = random.uniform(3.2, 7.5)
-        # only a pet that actually stands on something (floor / a window top)
-        # will fall off a ledge later; freely placed (floating) pets stay put.
-        feet = self.y + self.foot_px
-        floor = _work_area()[3]
-        on_ledge = feet >= floor - 6
-        if not on_ledge:
-            hit = self._landing_surface(self.x + self.dw // 2, feet, feet)
-            on_ledge = hit is not None and abs(feet - hit) <= 6
-        self.walk = {"dir": dirn, "until": now + dur, "t": now, "on_ledge": on_ledge,
-                     "probe_t": now,
-                     "speed": WALK_SPEED * (1.15 if toward else random.uniform(0.88, 1.1))}
+        self.walk = {"dx": dx, "dy": dy, "until": now + dur, "t": now, "speed": spd}
         self.next_rand_at = max(self.next_rand_at, now + dur + 2.0)
-        _log("WALK start dir=%d dur=%.1f%s" % (dirn, dur, " ->cursor" if toward else ""))
+        _log("WALK start dir=(%+d,%+d) dur=%.1f%s" % (dx, dy, dur, " ->cursor" if toward else ""))
         return True
 
     def _walk_tick(self, now):
@@ -1049,29 +1059,40 @@ class KleePet:
             return
         dt = max(0.0, min(0.06, now - w["t"]))
         w["t"] = now
-        if w.get("on_ledge") and now - w.get("probe_t", 0.0) >= 0.3:
-            w["probe_t"] = now
-            feet = self.y + self.foot_px
-            floor = _work_area()[3]
-            if feet < floor - 6:
-                hit = self._landing_surface(self.x + self.dw // 2, feet, feet)
-                if hit is None or abs(feet - hit) > 6:
-                    self.walk = None
-                    self.fly = {"x": float(self.x), "y": float(self.y), "vx": 0.0,
-                                "vy": 0.0, "t": now, "bounces": 0}
-                    _log("WALK ledge -> fall")
-                    return
+        dx, dy = w["dx"], w["dy"]
+        nx = self.x + dx * w["speed"] * dt
+        ny = self.y + dy * w["speed"] * dt
+        # horizontal bounds: body edge may touch the screen edge (window margin slides out)
         vx0, vy0, vw0, vh0 = _virtual_bounds()
-        nx = self.x + w["dir"] * w["speed"] * dt
-        if nx <= vx0:
-            nx = vx0
-            w["dir"] = 1
-            _log("WALK turn at left edge")
-        elif nx >= vx0 + vw0 - self.dw:
-            nx = vx0 + vw0 - self.dw
-            w["dir"] = -1
-            _log("WALK turn at right edge")
-        self._move_to(int(round(nx)), self.y)
+        ex = self.edge_x
+        lo, hi = vx0 - ex, vx0 + vw0 - self.dw + ex
+        if nx <= lo:
+            nx = lo
+            if dx < 0:
+                dx = -dx
+                _log("WALK turn at left edge")
+        elif nx >= hi:
+            nx = hi
+            if dx > 0:
+                dx = -dx
+                _log("WALK turn at right edge")
+        # vertical bounds: top edge + floor (feet on the taskbar line); band always
+        # includes the current y so a floating pet never jumps onto the band edge
+        wa = _work_area()
+        ylo = min(wa[1] + self.edge_y, self.y)
+        yhi = max(wa[3] - self.foot_px, self.y)
+        if ny <= ylo:
+            ny = ylo
+            if dy < 0:
+                dy = -dy
+                _log("WALK turn at top edge")
+        elif ny >= yhi:
+            ny = yhi
+            if dy > 0:
+                dy = -dy
+                _log("WALK turn at bottom edge")
+        w["dx"], w["dy"] = dx, dy
+        self._move_to(int(round(nx)), int(round(ny)))
 
     # ---- voice -----------------------------------------------------------
     def speak(self, kind, min_gap=5.0):
@@ -1351,10 +1372,15 @@ class KleePet:
         elif self.fly:
             act = "jump" if "jump" in self.frames else "drag"
         elif self.walk:
-            if "walk_side" in self.frames:
-                act = "walk_side" if self.walk["dir"] > 0 else "walk_side_l"
-            else:                       # older skin without walk_side: fall back
-                act = "side_run" if self.walk["dir"] > 0 else "side_run_l"
+            wdx = self.walk.get("dx", 1)
+            if wdx > 0 and "walk_side" in self.frames:
+                act = "walk_side"
+            elif wdx < 0 and "walk_side_l" in self.frames:
+                act = "walk_side_l"
+            elif wdx == 0 and "walk" in self.frames:
+                act = "walk"                 # 纯上/下: 正面走帧(无背面帧)
+            else:                            # older skin without walk_side: fall back
+                act = "side_run" if wdx >= 0 else "side_run_l"
         elif self.rand_act:
             act = self.rand_act
         elif self.auto_sleep:

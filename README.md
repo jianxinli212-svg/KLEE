@@ -5,7 +5,7 @@
 **粘贴分享链接 → 勾选文件 → 多直链并行下载** ⚡
 免登录 · 免解析站 · 不限文件大小 · 单文件 exe 免安装 · 全免费
 
-![KLEE](https://img.shields.io/badge/version-v1.15.10-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
+![KLEE](https://img.shields.io/badge/version-v1.15.11-orange) ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows) ![Android](https://img.shields.io/badge/Android-v2.9-3DDC84?logo=android) ![License](https://img.shields.io/badge/license-MIT-green) ![Download](https://img.shields.io/badge/download-KLEE.exe-FF6B35) ![作者](https://img.shields.io/badge/蒙德炸鱼大王-制作-ff9b6a)
 
 > 「锵锵——下载完成！」 🎀 可莉陪你把每一份分享稳稳下完 ~
 
@@ -234,6 +234,14 @@
 | `.github/workflows/release.yml` | push 标签自动构建发布的 CI |
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png / **tutorial.mp4 内置演示视频**） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
+
+## v1.15.11 更新（修复 v1.15.10 裁剪 + 八方向漫步 + 真正贴边）
+
+- **回滚过度对齐**：v1.15.10 把全部带位移动作逐帧硬居中——`jail` 牢门顶部被切（上移 54px 裁掉 42 行）、`bomb` 的“角色中心”被爆炸火球拉偏导致人被搬位且火球被切、`celebrate`/`jump` 也被裁。本版恢复它们为原样（本就是平滑的舞台表演：celebrate 首末都在 138、bomb 人一直在左侧）
+- **只居中真正需要对齐的 6 个干净动作**（带安全钳制、**0 像素被裁**）：`run`/`side_run` 重排单趟 16/12 帧并居中到 138；`run_l`/`side_run_l`/`walk` 居中；`walk_side` 仅脚底对齐（±12 → 200）
+- **八方向漫步**：行走支持 8 个方向（随机或朝鼠标，斜向归一化匀速）；水平分量决定侧身帧 `walk_side(_l)`、纯上下用正面 `walk`；撞屏幕四边原路弹回
+- **真正贴边**：窗口透明边距允许滑出屏幕，身体（中心 x=138、半宽 52）能贴到屏幕边；脚底基准 233→200，落地/底边脚贴任务栏上沿（1400−200=1200），不再悬空 33px
+- frames.bin 546,420 → 501,228 B（0 裁剪，`run` 去重）
 
 ## v1.15.10 更新（桌宠全动作位移审计 + 统一原地化烘焙：任意衔接零位移闪回）
 
