@@ -235,13 +235,9 @@
 | `web/` | 界面（index.html / style.css / app.js / mini.html 悬浮小窗 / mobile.html 手机遥控 PWA / manifest.json / sw.js / icon.png / **tutorial.mp4 内置演示视频**） |
 | `extension/` | Edge/Chrome 链接嗅探扩展（打包进 exe） |
 
-## v1.15.7 更新（合集：从 v1.15.6 起全部改动——版本选择回退 + 桌宠大升级 + 桌宠 GIF）
+## v1.15.7 更新（合集：v1.15.6 之后的全部改动——桌宠大升级全量）
 
-> v1.15.6 之后的全部改动（版本选择回退、桌宠大升级、GIF 展示…）合并为本版本 v1.15.7，不再有中间小版本。
-
-**版本更新 · 回退**
-- 设置 → 版本更新新增「版本选择 ▾」：列出 GitHub 全部历史版本，每行有版本号 + 更新事项，可点「回退到此版本 / 安装此版本」（回退二次确认）；`/api/update/releases` 与 `/api/update/install` 支持 `tag`
-- 桌宠展示换成 GIF 动图（`docs/images/klee-pet-preview.gif`）
+> v1.15.6 之后陆续完成的桌宠改动统一合并为本版本 v1.15.7，不再有中间小版本。
 
 **桌宠大升级**
 - 八方向自由漫步：随机或朝鼠标（斜向归一化匀速）；左右/斜向用侧身 `walk_side(_l)`，纯上下用背面攀爬 `climb_up / climb_down`；撞屏幕四边原路弹回
@@ -252,6 +248,14 @@
 - 多只同屏（最多 4）、桌宠皮肤包 `%LOCALAPPDATA%\KLEE\pet_skins\<名字>\frames.bin`（+skin.json）、双击彩蛋、挂机打瞌睡（4 分钟无输入自动睡）、跨 DPI（`WM_DPICHANGED`）+ 最近邻缩放
 - 全动作位移审计：`run`/`side_run` 交错帧重排单趟；`run/run_l/side_run(_l)/walk` 逐帧居中到 138（安全钳制、0 裁剪）；`celebrate/bomb/clover/dodoco/jump/jail` 保持原样平滑；任意动作衔接无位移闪回
 - `frames.bin` 24 动作（+`walk_side`/`climb_up`/`climb_down`）534,168 B
+
+## v1.15.6 更新（版本选择：新版本不好用可回退旧版）
+
+- **版本选择**：设置 → 版本更新里新增「版本选择 ▾」按钮，展开 GitHub 上全部历史版本列表
+- 每个版本号后面直接列出该版本的更新事项，并标注「当前 / 较新 / 旧版」与发布日期
+- 新版本不好用时点「回退到此版本」即可装回旧版（回退前会二次确认）；任意历史版本也可以点安装
+- 下载同样走 sha256 校验 + 自动替换重启，回退与升级流程一致（`/api/update/releases` 列出全部 Release，`/api/update/install` 支持 `tag` 指定版本）
+- 桌宠展示改用 **GIF 动图**：README 里不用下载点开就能直接看全套动作循环播放
 
 ## v1.15.5 更新（桌宠并入稳定性收口）
 
